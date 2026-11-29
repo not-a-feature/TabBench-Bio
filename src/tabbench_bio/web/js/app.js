@@ -1636,6 +1636,29 @@ function initializeAnalysisView() {
   // Initial Strict content is already rendered by the generator and main().
 }
 
+function initializeMobileMenu() {
+  const toggle = byId("mobile-menu-toggle");
+  const panel = byId("header-menu");
+  const isExpanded = () => toggle.getAttribute("aria-expanded") === "true";
+  const close = () => toggle.setAttribute("aria-expanded", "false");
+
+  toggle.addEventListener("click", () => toggle.setAttribute("aria-expanded", String(!isExpanded())));
+  document.addEventListener("click", (event) => {
+    if (!isExpanded() || toggle.contains(event.target)) return;
+    if (!panel.contains(event.target)) close();
+    else if (event.target.closest("a")) {
+      close();
+      toggle.focus();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !isExpanded()) return;
+    close();
+    toggle.focus();
+  });
+  window.matchMedia("(max-width: 980px)").addEventListener("change", close);
+}
+
 function updateThemeButton() {
   const button = byId("theme-toggle");
   const dark = document.body.classList.contains("dark-theme");
@@ -1750,6 +1773,7 @@ async function main() {
     location.replace(`${siteUrl(`${page}/`)}${location.search}`);
     return;
   }
+  initializeMobileMenu();
   initializeTheme();
   if (["changelog", "imprint", "citation", "artifacts", "blog"].includes(page)) return;
   if (page === "models") {

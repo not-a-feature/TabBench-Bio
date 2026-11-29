@@ -110,6 +110,8 @@ button, input, select { font: inherit; }
   transition: color 150ms ease;
 }
 .site-header nav a:hover, .site-header nav a:focus-visible { color: var(--ink); }
+.header-menu { display: contents; }
+.mobile-menu-toggle { display: none; }
 .header-actions {
   justify-self: end;
   display: inline-flex;
@@ -517,7 +519,47 @@ footer { padding-block: 42px; border-top: 1px solid var(--line); }
 
 @media (max-width: 980px) {
   .site-header { grid-template-columns: 1fr auto; padding-inline: 20px; }
-  .site-header nav { display: none; }
+  .mobile-menu-toggle {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .mobile-menu-toggle:hover, .mobile-menu-toggle[aria-expanded="true"] { background: var(--surface-strong); }
+  .mobile-menu-toggle svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .mobile-menu-close-icon, .mobile-menu-toggle[aria-expanded="true"] .mobile-menu-open-icon { display: none; }
+  .mobile-menu-toggle[aria-expanded="true"] .mobile-menu-close-icon { display: block; }
+  .header-menu {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    max-height: calc(100dvh - 68px);
+    overflow-y: auto;
+    padding: 8px 20px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .mobile-menu-toggle[aria-expanded="true"] + .header-menu { display: block; }
+  .site-header nav { display: grid; gap: 0; }
+  .header-actions { padding: 8px 10px 0; }
+  .site-header nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 620;
+  }
+  .site-header nav a:hover, .site-header nav a[aria-current="page"] { background: var(--surface-strong); }
   .hero { grid-template-columns: 1fr; min-height: 0; padding-block: 64px 48px; gap: 40px; }
   .leader-card { width: 100%; max-width: 560px; justify-self: center; }
   .section-heading { grid-template-columns: 1fr; gap: 18px; }
