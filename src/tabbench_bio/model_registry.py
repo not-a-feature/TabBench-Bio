@@ -99,7 +99,9 @@ EXECUTION_REGISTRY = {
         adapter="tabbench_bio.models.lattice:LatticeModel",
     ),
     "FIREPFN": ExecutionSpec(
-        device="gpu", environment="firepfn", estimator="tabbench_bio.models.firepfn:create_model"
+        device="gpu",
+        environment="firepfn",
+        adapter="tabbench_bio.models.firepfn:FirePFNModel",
     ),
     "REALTABPFN-V2": ExecutionSpec(device="gpu"),
     "REALTABPFN-V2.5": ExecutionSpec(device="gpu"),
