@@ -548,6 +548,7 @@ def _time_budget(seconds: int):
     """
     expired = False
     message = f"exceeded the {seconds}s per-unit wall-clock budget"
+    deadline = time.monotonic() + seconds
 
     def _fire(signum, frame):
         nonlocal expired
@@ -563,6 +564,16 @@ def _time_budget(seconds: int):
             if expired:
                 raise UnitTimeoutError(message) from None
             raise
+        except UnitTimeoutError:
+            raise
+        except Exception as error:
+            if expired or time.monotonic() > deadline:
+                raise UnitTimeoutError(message) from error
+            raise
+        else:
+            # Native calls can delay signal delivery, and model code can catch the alarm.
+            if expired or time.monotonic() > deadline:
+                raise UnitTimeoutError(message)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
