@@ -65,7 +65,7 @@ def test_skill_copy_license_drift_is_reported(tmp_path):
 
 
 def test_missing_profile_and_adapter_are_reported(tmp_path, monkeypatch):
-    spec = replace(MODEL_REGISTRY["RF"], adapter="tabbench_bio.models.absent:Model")
+    spec = replace(MODEL_REGISTRY["RF"], estimator="tabbench_bio.models.absent:create_model")
     monkeypatch.setattr(doctor, "MODEL_REGISTRY", {"RF": spec})
     problems = doctor.check_metadata(tmp_path)
     assert any("missing environment profile" in issue for issue in problems)
@@ -78,7 +78,7 @@ def test_import_probe_uses_the_model_environment(monkeypatch):
     def probe(command, **kwargs):
         assert command[0] == "/tabpfn35/python"
         assert command[-1] == "TABPFN-V3.5"
-        assert "_resolve_hyperparameters" in command[2]
+        assert "verify_estimator" in command[2]
         return SimpleNamespace(returncode=1, stderr="ImportError: missing dependency")
 
     monkeypatch.setattr(doctor.subprocess, "run", probe)

@@ -1,5 +1,4 @@
 # Seldon and Seldon-Mini share the released inference backend.
--r ../requirements-autogluon-fork.txt
--e .[bio,autogluon]
+-e .[bio]
 neuralk-oss==0.3.0
 torch==2.13.*

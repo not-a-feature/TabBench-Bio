@@ -76,6 +76,10 @@ def worker_environment(
             del env[key]
     visible = env["CUDA_VISIBLE_DEVICES"] if "CUDA_VISIBLE_DEVICES" in env else "0"
     env["CUDA_VISIBLE_DEVICES"] = "" if device == "cpu" else visible.split(",")[0]
+    if device == "cpu":
+        env["TABBENCH_FORCE_CPU"] = "1"
+    elif "TABBENCH_FORCE_CPU" in env:
+        del env["TABBENCH_FORCE_CPU"]
     for key in (
         "TABBENCH_MODEL_CPUS",
         "OMP_NUM_THREADS",
@@ -85,20 +89,23 @@ def worker_environment(
         env[key] = str(threads)
     env["MPLBACKEND"] = "Agg"
     env["PYTHONUNBUFFERED"] = "1"
-    # Probe in a child: CUDA visibility and thread limits must precede library imports.
-    probe = subprocess.run(
-        [
-            python,
-            "-c",
-            "import json,torch; print(json.dumps({'gpu': torch.cuda.get_device_name(0) "
-            "if torch.cuda.is_available() else None}))",
-        ],
-        env=env,
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    hardware = json.loads(probe.stdout)
+    if device == "gpu":
+        # Probe in a child: CUDA visibility and thread limits must precede library imports.
+        probe = subprocess.run(
+            [
+                python,
+                "-c",
+                "import json,torch; print(json.dumps({'gpu': torch.cuda.get_device_name(0) "
+                "if torch.cuda.is_available() else None}))",
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        hardware = json.loads(probe.stdout)
+    else:
+        hardware = {"gpu": None}
     hardware.update(threads=threads, available_threads=available)
     env["TABBENCH_MODEL_HARDWARE"] = json.dumps(hardware)
     allocation = check_reference_hardware(
@@ -144,19 +151,14 @@ def run_model(args) -> None:
     env, hardware = worker_environment(device, args.threads, python)
     hardware.update(environment=profile, python=python)
     env["TABBENCH_MODEL_HARDWARE"] = json.dumps(hardware)
-    # Resolve the adapter before downloading datasets or creating result files.
+    # Resolve the estimator and required backend packages before downloading datasets.
     subprocess.run(
         [
             python,
             "-c",
-            "import sys; from tabbench_bio.models.estimator import estimator_factory; "
-            "key=sys.argv[1];\n"
-            "if estimator_factory(key) is None and key != 'AUTOGLUON':\n"
-            "    from tabbench_bio.model import _resolve_hyperparameters\n"
-            "    hp = _resolve_hyperparameters([key], int(sys.argv[2]))\n"
-            "    assert all(not isinstance(k, str) for k in hp), 'Unknown AutoGluon model'",
+            "import sys; from tabbench_bio.models.estimator import verify_estimator; "
+            "verify_estimator(sys.argv[1])",
             entry["base_model"] if "base_model" in entry else key,
-            str(int(device == "gpu")),
         ],
         env=env,
         check=True,

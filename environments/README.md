@@ -12,9 +12,10 @@ live in `environments/<profile>.txt`, and its installed Python environment lives
 
 | Profile | Models |
 |---|---|
-| `standard` | Existing model roster except TabPFN 3.5, using the established `full` extra |
+| `standard` | Peer model roster except TabPFN 3.5 and standalone TFM profiles, using the `full` extra (no AutoGluon) |
+| `autogluon` | Optional `AUTOGLUON` AutoML reference only |
 | `tabpfn35` | TabPFN 3.5, using its separate extra |
-| `causilo` | Causilo, with its pinned source revision |
+| `firepfn` | FirePFN, with its pinned source revision and checkpoint checksum |
 | `causilo15` | Causilo 1.5.1, with four estimators for classification and eight for regression |
 | `geneicl` | GeneICL 1.0.0, with its bundled seed-0 checkpoint |
 | `lightpfn` | LightPFN 1.5.1, with its pinned classification and regression checkpoints |
@@ -109,9 +110,9 @@ uses up to 500 processed columns for classification and 1,000 for regression.
 The code is Apache-2.0 and the weights are CC BY-NC 4.0. Install the `lattice`
 profile, then run `tabbench-bio LATTICE`. Add `--device cpu` for CPU inference.
 
-`TABOMICS` runs [TabOmics v2.5](https://github.com/lbotecur/tabomics) for
-classification with its released single-estimator defaults and no feature cap.
-Install the `tabomics` profile, then run `tabbench-bio TABOMICS --full-grid`.
+`TABOMICS-8E` runs [TabOmics v2.5](https://github.com/lbotecur/tabomics) for
+classification with its eight-member ensemble and no feature cap.
+Install the `tabomics` profile, then run `tabbench-bio TABOMICS-8E --full-grid`.
 Tasks with more than 10 classes are skipped. Upstream preprocessing learns column
 types and categorical codes from training rows only. The source pin fixes the
 checkpoint revision and verifies its SHA-256. Private weights require Hugging Face

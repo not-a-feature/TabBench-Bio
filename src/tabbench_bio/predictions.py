@@ -23,17 +23,18 @@ import logging
 import os
 import random
 import shutil
-import signal
+import sys
 import tempfile
 import threading
 import time
-import tracemalloc
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import cache
+from importlib import import_module
 
 import numpy as np
 import pandas as pd
+import psutil as _psutil
 from tqdm import tqdm
 
 from tabbench_bio.benchmark import configure_benchmark
@@ -51,27 +52,29 @@ from tabbench_bio.model_registry import (
     REGULAR_MAX_FEATURES,
     canonical_model_key,
 )
-from tabbench_bio.models.estimator import EstimatorModel, estimator_factory
+from tabbench_bio.models.estimator import EstimatorModel, estimator_factory, resolve_num_cpus
+from tabbench_bio.models.tuned import TunedModel
 from tabbench_bio.resource_guard import check_reference_hardware
 from tabbench_bio.result_store import ResultRepository, StoredAttempt
 from tabbench_bio.seeds import get_seeds
 from tabbench_bio.split_manifest import validate_prepared
+from tabbench_bio.time_budget import UnitTimeoutError, _time_budget
 from tabbench_bio.tuning import tuning_fingerprint
 
-_MODEL_IMPORT_ERROR = None
-_AUTOGLUON_MEMORY_ERRORS = ()
-try:
-    from autogluon.core.utils.exceptions import NotEnoughCudaMemoryError, NotEnoughMemoryError
-
-    _AUTOGLUON_MEMORY_ERRORS = (NotEnoughCudaMemoryError, NotEnoughMemoryError)
-    from tabbench_bio.model import AutoGluonModel
-    from tabbench_bio.models.tuned import TunedModel
-except ImportError as exc:
-    _MODEL_IMPORT_ERROR = exc
-    AutoGluonModel = None  # type: ignore[assignment,misc]
-    TunedModel = None  # type: ignore[assignment,misc]
-
 logger = logging.getLogger(__name__)
+
+
+def _load_autogluon_model():
+    """Import the optional AutoGluon reference wrapper lazily."""
+    return import_module("tabbench_bio.model").AutoGluonModel
+
+
+def _autogluon_memory_errors() -> tuple[type[BaseException], ...]:
+    if "autogluon.core.utils.exceptions" not in sys.modules:
+        return ()
+    module = sys.modules["autogluon.core.utils.exceptions"]
+    return (module.NotEnoughCudaMemoryError, module.NotEnoughMemoryError)
+
 
 # Models whose upstream package implements classification only: a regression unit for one of
 # these is excluded by design (``classification_only``), not counted as a model failure.
@@ -206,14 +209,6 @@ def _memory_prior_skip_details(
 # Memory tracking
 # ---------------------------------------------------------------------------
 
-try:
-    import psutil as _psutil
-
-    _HAS_PSUTIL = True
-except ImportError:
-    _psutil = None
-    _HAS_PSUTIL = False
-
 
 class _PsutilMemoryTracker:
     _POLL_S = 0.05
@@ -251,25 +246,8 @@ class _PsutilMemoryTracker:
         return round(self._peak_mb, 2)
 
 
-class _TracemallocMemoryTracker:
-    _peak_mb: float = 0.0
-
-    def __enter__(self):
-        tracemalloc.start()
-        return self
-
-    def __exit__(self, *_):
-        _, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        self._peak_mb = peak / (1024**2)
-
-    @property
-    def peak_mb(self) -> float:
-        return round(self._peak_mb, 2)
-
-
 def _memory_tracker():
-    return _PsutilMemoryTracker() if _HAS_PSUTIL else _TracemallocMemoryTracker()
+    return _PsutilMemoryTracker()
 
 
 # ---------------------------------------------------------------------------
@@ -412,21 +390,26 @@ def _apply_nan_policy(
     if policy not in _NAN_POLICIES:
         raise ValueError(f"Unknown nan policy {policy!r}; expected one of {_NAN_POLICIES}.")
 
-    label_col = train.columns[-1]
-    feat = [c for c in train.columns if c != label_col]
-    X_train = train[feat]
+    assert "target" in train.columns, "Training frame must contain a 'target' column"
+    numeric = train.drop(columns="target").select_dtypes(include=[np.number])
+    if numeric.empty:
+        return train, test
     if policy == "median":
-        fill = X_train.median(numeric_only=True)
+        fill = numeric.median()
     elif policy == "mean":
-        fill = X_train.mean(numeric_only=True)
+        fill = numeric.mean()
     else:  # "zero"
-        fill = pd.Series(0.0, index=feat)
+        fill = pd.Series(0.0, index=numeric.columns)
+    fill = fill.fillna(0.0)
+    assert np.isfinite(fill.to_numpy(dtype=float)).all(), "Non-finite NaN fill values"
 
+    num_cols = list(numeric.columns)
     train = train.copy()
-    train[feat] = X_train.fillna(fill)
+    train[num_cols] = numeric.fillna(fill)
     test = test.copy()
-    test_feat = [c for c in feat if c in test.columns]
-    test[test_feat] = test[test_feat].fillna(fill[test_feat])
+    test_num = [c for c in num_cols if c in test.columns]
+    if test_num:
+        test[test_num] = test[test_num].fillna(fill[test_num])
     return train, test
 
 
@@ -455,7 +438,7 @@ def _is_cuda_oom(error: BaseException) -> bool:
 def _is_stage_oom(error: BaseException, stage: str, active_log_path: str) -> bool:
     """Recognise typed memory errors and AutoGluon's generic fit wrapper."""
     return (
-        isinstance(error, _AUTOGLUON_MEMORY_ERRORS)
+        isinstance(error, _autogluon_memory_errors())
         or _is_cuda_oom(error)
         or (
             stage == "fit"
@@ -532,57 +515,6 @@ def _timed():
         t[0] = time.perf_counter() - start
 
 
-class UnitTimeoutError(Exception):
-    """A unit exceeded the run's declared per-unit wall-clock budget."""
-
-
-@contextmanager
-def _time_budget(seconds: float):
-    """Raise :class:`UnitTimeoutError` once *seconds* of wall clock have elapsed in the block.
-
-    The run declares one time budget for every model (``autogluon_time_limit``), but a model
-    only honours it if its own fit loop checks the clock: measured over this grid, CatBoost
-    stops at the budget while RealTabPFN-2.5 ran 26x past it, so the leaderboard was ranking
-    models that were not given the same budget. SIGALRM enforces it on the units the model
-    does not stop itself, and a unit killed this way is recorded ``fail`` / ``time_limit`` —
-    the outcome scored by ``coverage.impute_failures`` using its declared fallback.
-    """
-    expired = False
-    message = f"exceeded the {seconds}s per-unit wall-clock budget"
-    deadline = time.monotonic() + seconds
-
-    def _fire(signum, frame):
-        nonlocal expired
-        expired = True
-        raise UnitTimeoutError(message)
-
-    previous = signal.signal(signal.SIGALRM, _fire)
-    if seconds <= 0:
-        signal.signal(signal.SIGALRM, previous)
-        raise UnitTimeoutError(message)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        try:
-            yield
-        except KeyboardInterrupt:
-            if expired:
-                raise UnitTimeoutError(message) from None
-            raise
-        except UnitTimeoutError:
-            raise
-        except Exception as error:
-            if expired or time.monotonic() > deadline:
-                raise UnitTimeoutError(message) from error
-            raise
-        else:
-            # Native calls can delay signal delivery, and model code can catch the alarm.
-            if expired or time.monotonic() > deadline:
-                raise UnitTimeoutError(message)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 # ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
@@ -641,29 +573,84 @@ def compute_predictions(
         safe to write). Processes on one host serialize transactions into one writer bundle;
         bundles from different hosts are consolidated later.
     """
-    if AutoGluonModel is None:
-        raise ImportError(
-            "Prediction runs require AutoGluon and the selected model environment. "
-            "Install the profile in environments/ before running predictions."
-        ) from _MODEL_IMPORT_ERROR
     config = copy.deepcopy(config)
     # Kept in frozen configs; per-model training subsampling was removed.
     assert config["subsample"] is None, "Per-model subsampling is no longer supported"
     config["models"] = list(dict.fromkeys(["DUMMY", *config["models"]]))
     if num_shards < 1 or not (0 <= shard_index < num_shards):
         raise ValueError(f"invalid shard {shard_index}/{num_shards}")
+    autogluon_model_cls = (
+        _load_autogluon_model()
+        if any(canonical_model_key(m) == "AUTOGLUON" for m in config["models"])
+        else None
+    )
+    cpu_forced = "TABBENCH_FORCE_CPU" in os.environ and os.environ["TABBENCH_FORCE_CPU"] == "1"
     gpu_required = False
+    model_tuning_cfg = config["model_tuning"] if "model_tuning" in config else {}
+    model_overrides_cfg = config["model_overrides"] if "model_overrides" in config else {}
+    assert isinstance(model_overrides_cfg, dict), "model_overrides must be a dictionary"
+    for over_key, over_val in model_overrides_cfg.items():
+        assert isinstance(over_val, dict), f"model_overrides[{over_key!r}] must be a dictionary"
+        is_tuned_key = over_key in model_tuning_cfg
+        over_parent = model_tuning_cfg[over_key]["base_model"] if is_tuned_key else over_key
+        canonical_over = canonical_model_key(over_parent)
+        assert is_tuned_key or over_key == canonical_over, (
+            f"Non-canonical model key in model_overrides: {over_key!r} (expected {canonical_over!r})"
+        )
+        assert canonical_over in MODEL_REGISTRY, (
+            f"Unknown or retired model in model_overrides: {over_key!r}"
+        )
+        if canonical_over == "AUTOGLUON":
+            unsupported = set(over_val) - {"presets", "ensemble"}
+            assert not unsupported, f"Unsupported AUTOGLUON override(s): {sorted(unsupported)}"
+            assert "ensemble" not in over_val or over_val["ensemble"] is True, (
+                "AUTOGLUON does not support ensemble=false"
+            )
+            if "presets" in over_val:
+                assert isinstance(over_val["presets"], str) and over_val["presets"].strip(), (
+                    f"AUTOGLUON presets must be a non-empty string, got {over_val['presets']!r}"
+                )
+        else:
+            assert not over_val, (
+                f"Model overrides are only supported for AUTOGLUON, got {over_key}: {over_val}"
+            )
+    if "nan_policy" in config and config["nan_policy"] is not None:
+        nan_policies = config["nan_policy"]
+        assert isinstance(nan_policies, dict), "nan_policy must be a dictionary or null"
+        for pol_key, pol_val in nan_policies.items():
+            assert pol_val in _NAN_POLICIES, (
+                f"Unknown nan_policy for {pol_key!r}: {pol_val!r} (valid: {sorted(_NAN_POLICIES)})"
+            )
+            if pol_key != "default":
+                is_tuned_pol = pol_key in model_tuning_cfg
+                pol_parent = model_tuning_cfg[pol_key]["base_model"] if is_tuned_pol else pol_key
+                canonical_pol = canonical_model_key(pol_parent)
+                assert is_tuned_pol or pol_key == canonical_pol, (
+                    f"Non-canonical model key in nan_policy: {pol_key!r} (expected {canonical_pol!r})"
+                )
+                assert canonical_pol in MODEL_REGISTRY, (
+                    f"Unknown or retired model in nan_policy: {pol_key!r}"
+                )
     for key in config["models"]:
-        parent = config.get("model_tuning", {}).get(key, {}).get("base_model", key)
-        spec = MODEL_REGISTRY.get(canonical_model_key(parent))
-        if spec is not None and spec.device == "gpu":
+        parent = model_tuning_cfg[key]["base_model"] if key in model_tuning_cfg else key
+        canonical_parent = canonical_model_key(parent)
+        assert canonical_parent in MODEL_REGISTRY, (
+            f"Unknown or retired model {key!r} (base {canonical_parent!r})"
+        )
+        spec = MODEL_REGISTRY[canonical_parent]
+        if spec.inner_validation and key not in model_tuning_cfg:
+            nan_pol_cfg = resolve_nan_policy(config, key)
+            assert nan_pol_cfg in ("native", "none", "zero"), (
+                f"{key} uses internal validation; outer nan_policy={nan_pol_cfg!r} "
+                f"would leak validation statistics"
+            )
+        if spec.device == "gpu" and not cpu_forced:
             gpu_required = True
-            break
     allocation = check_reference_hardware(gpu_required=gpu_required)
     logger.info("=" * 60 + "\nSTEP 1: Computing Predictions")
 
     _gpu_power_handle(os.getpid())
-    mem_backend = "psutil" if _HAS_PSUTIL else "tracemalloc"
+    mem_backend = "psutil"
     output_dir = config["output_dir"]
     repository = ResultRepository(output_dir, config)
     guarded_gpu = "TABBENCH_BIO_GPU_GUARD_TOKEN" in os.environ and bool(
@@ -699,7 +686,8 @@ def compute_predictions(
     autogluon_path = (
         os.path.join(cache_dir, "autogluon") if cache_dir else os.path.join(".cache", "autogluon")
     )
-    os.makedirs(autogluon_path, exist_ok=True)
+    if autogluon_model_cls is not None:
+        os.makedirs(autogluon_path, exist_ok=True)
 
     seeds = get_seeds(config)
     if seed_index is not None:
@@ -708,9 +696,6 @@ def compute_predictions(
     model_names = config["models"]
     autogluon_time_limit = config["autogluon_time_limit"]
     autogluon_presets = config["autogluon_presets"]
-    optimize = config["optimize"]
-    ensemble = config["ensemble"]
-    num_hpo_trials = config["num_hpo_trials"]
     model_size_limits = config["model_limits"]
     model_overrides = config["model_overrides"]
     model_tuning = config["model_tuning"] if "model_tuning" in config else {}
@@ -842,12 +827,8 @@ def compute_predictions(
                     if model_name in model_tuning
                     else model_name
                 )
-                spec = MODEL_REGISTRY[parent] if parent in MODEL_REGISTRY else None
-                if (
-                    task_type == TaskType.Classification
-                    and spec is not None
-                    and spec.max_classes is not None
-                ):
+                spec = MODEL_REGISTRY[parent]
+                if task_type == TaskType.Classification and spec.max_classes is not None:
                     n_classes = pd.concat([data_train["target"], data_test["target"]]).nunique()
                     if n_classes > spec.max_classes:
                         record_skip(
@@ -878,8 +859,8 @@ def compute_predictions(
 
                 # Skip constant-target datasets for regression
                 if task_type == TaskType.Regression:
-                    label_col = data_train.columns[-1]
-                    if data_train[label_col].std() == 0:
+                    assert "target" in data_train.columns
+                    if data_train["target"].std() == 0:
                         record_skip(
                             seed,
                             key,
@@ -942,6 +923,14 @@ def compute_predictions(
                 if prior_current_memory_failure and not overwrite:
                     pbar.update(1)
                     continue
+                if (
+                    prior is not None
+                    and prior.status == "fail"
+                    and prior.reason == "time_limit"
+                    and not overwrite
+                ):
+                    pbar.update(1)
+                    continue
 
                 # Per-model fitting-regime override from the roster (configs/models/*.json).
                 # Every benchmarked model runs the run-wide regime — one default
@@ -953,38 +942,14 @@ def compute_predictions(
                 log_path = os.path.join(log_directory, "run.log")
                 y_pred = None
                 y_proba = None
-                native_factory = estimator_factory(parent)
+                is_autogluon = parent == "AUTOGLUON"
+                is_tuned = model_name in model_tuning
+                uses_inner_validation = is_tuned or spec.inner_validation
+                num_cpus = resolve_num_cpus()
+                run_device = "cpu" if (spec.device == "cpu" or cpu_forced) else "cuda"
                 with run_file_logger(log_path) as active_log_path:
-                    model_class = AutoGluonModel
-                    tuning_args = {}
                     nan_pol = resolve_nan_policy(config, model_name)
-                    if model_name in model_tuning:
-                        model_class = TunedModel
-                        tuning_args = {
-                            "tuning": model_tuning[model_name],
-                            "nan_policy": nan_pol,
-                        }
-                    model = (
-                        None
-                        if native_factory
-                        else model_class(
-                            **tuning_args,
-                            ensemble=over["ensemble"] if "ensemble" in over else ensemble,
-                            optimize=over["optimize"] if "optimize" in over else optimize,
-                            models=[model_name],
-                            task_type=task_type,
-                            autogluon_time_limit=autogluon_time_limit,
-                            autogluon_presets=(
-                                over["presets"] if "presets" in over else autogluon_presets
-                            ),
-                            autogluon_path=os.path.join(autogluon_path, key),
-                            num_hpo_trials=(
-                                over["num_hpo_trials"]
-                                if "num_hpo_trials" in over
-                                else num_hpo_trials
-                            ),
-                        )
-                    )
+                    model = None
 
                     record = {
                         "dataset": key,
@@ -994,18 +959,17 @@ def compute_predictions(
                             if task_type == TaskType.Classification
                             else "regression"
                         ),
+                        "execution_device": run_device,
                         "nan_policy": nan_pol,
                         "n_train_samples": len(data_train),
                         "n_test_samples": len(data_test),
                         "n_features": n_features,
                         "regular_max_features": (
-                            REGULAR_MAX_FEATURES[model_name]
-                            if model_name in REGULAR_MAX_FEATURES
-                            else None
+                            REGULAR_MAX_FEATURES[parent] if parent in REGULAR_MAX_FEATURES else None
                         ),
                         "above_regular_feature_limit": (
-                            model_name in REGULAR_MAX_FEATURES
-                            and n_features > REGULAR_MAX_FEATURES[model_name]
+                            parent in REGULAR_MAX_FEATURES
+                            and n_features > REGULAR_MAX_FEATURES[parent]
                         ),
                         "status": "pass",
                         # Machine-readable skip/fail category consumed by
@@ -1022,9 +986,7 @@ def compute_predictions(
                         "train_peak_memory_mb": None,
                         "inference_peak_memory_mb": None,
                         "memory_backend": mem_backend,
-                        "memory_scope": (
-                            "main_process_rss" if _HAS_PSUTIL else "main_process_python_allocations"
-                        ),
+                        "memory_scope": "main_process_rss",
                         "cpu_energy_scope": "node_cpu_package_0",
                         "gpu_power_scope": "cuda_device_total",
                         "n_models_trained": None,
@@ -1072,36 +1034,79 @@ def compute_predictions(
                             cpu_affinity=sorted(os.sched_getaffinity(0)),
                         )
                     stage = "fit"
-                    if model_name in model_tuning:
-                        record["tuning"] = model.tuning_record
+                    if is_tuned:
+                        record["tuning"] = {
+                            "fingerprint": tuning_fingerprint(model_tuning[model_name]),
+                            "specification": model_tuning[model_name],
+                            "status": "failed",
+                            "candidates": [],
+                        }
                     try:
-                        if native_factory is not None:
-                            model = EstimatorModel(native_factory, task_type)
                         if guarded_gpu:
                             assert_exclusive_from_environment()
-                        # Per-model NaN policy: fit fill on this model's train, apply to test.
-                        data_train_fit, data_test_fit = data_train, data_test
-                        if model_name not in model_tuning:
-                            data_train_fit, data_test_fit = _apply_nan_policy(
-                                data_train_fit, data_test, nan_pol
-                            )
+                        unit_deadline = time.monotonic() + autogluon_time_limit
                         training_groups = None
-                        if native_factory is not None:
-                            record["inner_validation_protocol"] = "none"
-                        else:
-                            training_groups = benchmark.training_groups(key, data_train_fit)
-                            record["n_training_groups"] = (
-                                None if training_groups is None else int(training_groups.nunique())
-                            )
-                            record["inner_validation_protocol"] = (
-                                "biological_groups_v1"
-                                if training_groups is not None
-                                and training_groups.nunique() < len(data_train_fit)
-                                else "iid"
-                            )
-
-                        with _timed() as tt, _memory_tracker() as tm, _PowerTracker() as tp:
-                            with _time_budget(autogluon_time_limit):
+                        data_train_fit, data_test_fit = data_train, data_test
+                        with _memory_tracker() as tm, _PowerTracker() as tp:
+                            with _time_budget(unit_deadline - time.monotonic()), _timed() as tt:
+                                if uses_inner_validation:
+                                    training_groups = benchmark.training_groups(key, data_train)
+                                    record["n_training_groups"] = (
+                                        None
+                                        if training_groups is None
+                                        else int(training_groups.nunique())
+                                    )
+                                    record["inner_validation_protocol"] = (
+                                        "biological_groups_v1"
+                                        if training_groups is not None
+                                        and training_groups.nunique() < len(data_train)
+                                        else "iid"
+                                    )
+                                else:
+                                    record["inner_validation_protocol"] = "none"
+                                # Per-model NaN policy: fit fill on this model's train, apply to test.
+                                if not is_tuned:
+                                    data_train_fit, data_test_fit = _apply_nan_policy(
+                                        data_train_fit, data_test, nan_pol
+                                    )
+                                if is_tuned:
+                                    model = TunedModel(
+                                        model_key=model_name,
+                                        tuning=model_tuning[model_name],
+                                        nan_policy=nan_pol,
+                                        task_type=task_type,
+                                        time_limit=autogluon_time_limit,
+                                        num_cpus=num_cpus,
+                                        device=run_device,
+                                        random_state=seed,
+                                    )
+                                    record["tuning"] = model.tuning_record
+                                elif is_autogluon:
+                                    assert autogluon_model_cls is not None
+                                    model = autogluon_model_cls(
+                                        models=[model_name],
+                                        task_type=task_type,
+                                        autogluon_time_limit=autogluon_time_limit,
+                                        autogluon_presets=(
+                                            over["presets"]
+                                            if "presets" in over
+                                            else autogluon_presets
+                                        ),
+                                        autogluon_path=os.path.join(autogluon_path, key),
+                                        device=run_device,
+                                    )
+                                else:
+                                    factory = estimator_factory(parent)
+                                    assert factory is not None, f"No estimator factory for {parent}"
+                                    model = EstimatorModel(
+                                        factory,
+                                        task_type,
+                                        num_cpus=num_cpus,
+                                        device=run_device,
+                                        random_state=seed,
+                                        params=dict(spec.hyperparameters),
+                                        time_limit=autogluon_time_limit,
+                                    )
                                 model.fit(data_train_fit, groups=training_groups)
                         if guarded_gpu:
                             assert_exclusive_from_environment()
@@ -1113,35 +1118,19 @@ def compute_predictions(
                         record.update(model.get_fit_stats())
 
                         stage = "inference"
-                        with _timed() as it, _memory_tracker() as im, _PowerTracker() as ip:
-                            inference_budget = (
-                                autogluon_time_limit - tt[0]
-                                if native_factory is not None
-                                else autogluon_time_limit
-                            )
-                            with _time_budget(inference_budget):
-                                if task_type == TaskType.Classification and native_factory:
+                        with _memory_tracker() as im, _PowerTracker() as ip:
+                            with _time_budget(unit_deadline - time.monotonic()), _timed() as it:
+                                if task_type == TaskType.Classification:
                                     y_proba, proba_batch_size, inference_oom_retries = (
                                         _predict_with_oom_batching(
                                             model.predict_proba, data_test_fit
                                         )
                                     )
-                                    y_pred = y_proba.idxmax(axis=1).rename("target")
+                                    if is_autogluon:
+                                        y_pred = model.predict_from_proba(y_proba)
+                                    else:
+                                        y_pred = y_proba.idxmax(axis=1).rename("target")
                                     inference_batch_size = proba_batch_size
-                                elif task_type == TaskType.Classification:
-                                    y_pred, inference_batch_size, label_oom_retries = (
-                                        _predict_with_oom_batching(
-                                            model.predict,
-                                            data_test_fit,
-                                        )
-                                    )
-                                    y_proba, proba_batch_size, proba_oom_retries = (
-                                        _predict_with_oom_batching(
-                                            model.predict_proba,
-                                            data_test_fit,
-                                        )
-                                    )
-                                    inference_oom_retries = label_oom_retries + proba_oom_retries
                                 else:
                                     y_pred, inference_batch_size, inference_oom_retries = (
                                         _predict_with_oom_batching(
@@ -1162,7 +1151,7 @@ def compute_predictions(
                         record["inference_gpu_energy_j"] = ip.gpu_energy_j
                         record["inference_cpu_energy_j"] = ip.cpu_energy_j
 
-                    except Exception as e:
+                    except (Exception, UnitTimeoutError) as e:
                         if isinstance(e, GpuContentionError):
                             raise
                         # AutoGluon's internal holdout split raises this when an
@@ -1226,7 +1215,7 @@ def compute_predictions(
                 shutil.rmtree(log_directory)
 
                 # Free GPU memory between runs
-                if native_factory is None:
+                if is_autogluon and model is not None:
                     _cleanup_model(model)
                 del model
                 gc.collect()

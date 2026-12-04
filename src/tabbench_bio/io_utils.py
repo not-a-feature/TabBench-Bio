@@ -71,6 +71,11 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def read_lf_bytes(path: Path) -> bytes:
+    """Read a text file with CRLF normalized to LF for platform-independent hashing."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
 def result_blob_digest(payload: bytes) -> str:
     return hashlib.blake2b(payload, digest_size=16).hexdigest()
 

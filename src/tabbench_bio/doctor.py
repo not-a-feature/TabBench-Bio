@@ -15,6 +15,7 @@ from pathlib import Path
 from tabbench_bio.bio.cache import load_cached_raw
 from tabbench_bio.bio.datasets import load_specs
 from tabbench_bio.bio.fingerprint import spec_fingerprint, validate_cached_spec
+from tabbench_bio.io_utils import read_lf_bytes
 from tabbench_bio.model_metadata import load_model_catalog
 from tabbench_bio.model_registry import MODEL_REGISTRY, canonical_model_key
 from tabbench_bio.model_run import model_python
@@ -35,8 +36,8 @@ def check_metadata(root: Path) -> list[str]:
         profile = root / "environments" / f"{spec.environment}.txt"
         if not profile.is_file():
             problems.append(f"{key}: missing environment profile {profile}")
-        if spec.adapter is not None or spec.estimator is not None:
-            module, _ = (spec.adapter or spec.estimator).split(":")
+        if spec.estimator is not None:
+            module, _ = spec.estimator.split(":")
             if importlib.util.find_spec(module) is None:
                 problems.append(f"{key}: missing adapter module {module}")
     return problems
@@ -58,7 +59,7 @@ def check_skill(root: Path, site_dir: Path | None = None) -> list[str]:
         copy = destination / "skill.md"
         if required and not copy.is_file():
             problems.append(f"Missing generated skill asset: {copy}")
-        elif copy.is_file() and copy.read_bytes() != source.read_bytes():
+        elif copy.is_file() and read_lf_bytes(copy) != read_lf_bytes(source):
             problems.append(f"Stale skill copy: {copy}; rebuild the site")
     return problems
 
@@ -115,11 +116,8 @@ def check_adapter(key: str) -> list[str]:
         [
             python,
             "-c",
-            "import sys; from tabbench_bio.models.estimator import estimator_factory; "
-            "key=sys.argv[1];\n"
-            "if estimator_factory(key) is None and key != 'AUTOGLUON':\n"
-            "    from tabbench_bio.model import _resolve_hyperparameters\n"
-            "    _resolve_hyperparameters([key], 0)",
+            "import sys; from tabbench_bio.models.estimator import verify_estimator; "
+            "verify_estimator(sys.argv[1])",
             key,
         ],
         env=environment,

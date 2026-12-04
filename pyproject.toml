@@ -35,6 +35,7 @@ dependencies = [
     "pandas>=2.2.3,<3.0",
     "scikit-learn==1.9.*",
     "scipy>=1.10,<2.0",
+    "psutil>=5.9",
     "matplotlib>=3.9,<4.0",
     "pillow>=9.0",
     "tqdm>=4.64,<5.0",
@@ -57,54 +58,46 @@ dependencies = [
 [project.optional-dependencies]
 # Separate from models: TabPFN-Wide 0.3 requires tabpfn==8.0.3.
 tabpfn35 = [
-    "tabbench-bio[autogluon]",
     "torch==2.13.*",
     "tabpfn==9.0.0",
     "tabpfn-extensions>=0.4.0",
     "nvidia-ml-py>=12.0",
 ]
-# Model fitting via AutoGluon. The fork (requirements-autogluon-fork.txt) lifts the
-# 500-feature cap on tabular foundation models — required for HDLSS omics matrices.
+# Optional AutoML reference only (AUTOGLUON key). Peer models do not depend on AutoGluon.
 autogluon = [
     "torch>=2.0,<3.0",
     "autogluon.common>=1.5",
     "autogluon.core>=1.5",
     "autogluon.features>=1.5",
     "autogluon.tabular>=1.5",
-]
-# Extra tabular foundation / interpretable model backends.
-models = [
-    "imodels>=2.0.4",
-    "tabpfn>=8.0.3",
-    "pytabkit>=1.7.3",
-    # The pinned AutoGluon fork's Turbo checkpoint requires the 1.2 architecture.
-    "tabdpt>=1.2,<1.3",
-    # TabPFN-Wide: wide-dataset TabPFN variants (keys "TABPFN-WIDE" and
-    # "TABPFN-WIDE-5K-NE3"). v0.3 pins tabpfn==8.0.3.
-    "tabpfnwide>=0.3.0",
-    "tabfm[pytorch]==1.0.1",
-    # ManyClassClassifier (ECOC) — lets TabPFN / TabFM models handle >10-class datasets.
-    "tabpfn-extensions>=0.4.0",
-    # AutoGluon model backends NOT pulled in by the core autogluon.* install. Without
-    # these the MITRA / TABICL models fail outright ("No module named 'loguru'/'tabicl'")
-    # and CatBoost is silently skipped inside the AUTOGLUON portfolio.
-    #   - CatBoost   -> key "CAT" (GBM used by the AUTOGLUON zeroshot portfolio)
-    #   - TabICL     -> key "TABICL"
-    #   - MITRA deps -> key "MITRA" (loguru/einx/transformers; omegaconf/einops come via AG)
-    # Installed as leaf packages on purpose: the autogluon.tabular[mitra] extra pins
-    # torch<2.10 and huggingface_hub<1.0, which would downgrade the torch 2.12 / hf_hub
-    # 1.19 stack that TabPFN 8.0.3 requires. These leaves work fine with the newer stack.
+    # Backends required by the pinned AutoGluon `extreme` zeroshot portfolio.
     "catboost>=1.2,<1.3",
-    "tabicl>=2.0,<2.1",
+    "lightgbm>=4.0",
     "xgboost>=2.0,<3.2",
+    "pytabkit>=1.7.3",
+    "tabpfn>=8.0.3",
+    "tabpfn-extensions>=0.4.0",
+    "tabicl>=2.0,<2.1",
+    "tabdpt>=1.2,<1.3",
     "loguru",
     "einx",
     "transformers",
+    "pynvml>=11.0",
+]
+# Peer model backends for the standard environment (no AutoGluon).
+models = [
+    "torch>=2.0,<3.0",
+    "xgboost>=2.0,<3.2",
+    "pytabkit>=1.7.3",
+    "tabpfn>=8.0.3",
+    # TabPFN-Wide: wide-dataset TabPFN variant ("TABPFN-WIDE-5K-NE3"). v0.3 pins tabpfn==8.0.3.
+    "tabpfnwide>=0.3.0",
+    # ManyClassClassifier (ECOC) — lets TabPFN models handle >10-class datasets.
+    "tabpfn-extensions>=0.4.0",
 ]
 # Compatibility alias: dataset loaders are installed by default.
 bio = []
 full = [
-    "tabbench-bio[autogluon]",
     "tabbench-bio[models]",
     "pynvml>=11.0",
 ]

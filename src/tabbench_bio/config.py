@@ -197,9 +197,9 @@ def load_config(config_path):
         validate_tuning(key, spec)
     if tuning:
         config["model_tuning"] = tuning
-        assert not config["ensemble"] and not config["optimize"], (
-            "Tuned variants require ensemble=false and optimize=false"
-        )
+    assert not config["ensemble"] and not config["optimize"] and config["num_hpo_trials"] == 0, (
+        "Run-wide ensemble/optimize/num_hpo_trials are no longer supported; use model_tuning or AUTOGLUON"
+    )
     config["models"] = model_keys(roster)
 
     return config

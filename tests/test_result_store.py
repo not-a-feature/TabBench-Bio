@@ -550,16 +550,15 @@ def test_prediction_pipeline_commits_and_resumes_from_bundle(tmp_path, monkeypat
     class Model:
         fits = 0
 
-        def __init__(self, **_kwargs):
-            self.predictor = None
-            self.autogluon_path = ""
+        def __init__(self, factory, task_type, **_kwargs):
+            pass
 
-        def fit(self, _data, *, groups):
+        def fit(self, _data, *, groups=None):
             assert groups is None
             type(self).fits += 1
 
         def predict(self, data):
-            return pd.DataFrame({"target": [0, 1]}, index=data.index)
+            return pd.Series([0, 1], index=data.index, name="target")
 
         def predict_proba(self, data):
             return pd.DataFrame({"0": [0.9, 0.1], "1": [0.1, 0.9]}, index=data.index)
@@ -569,7 +568,7 @@ def test_prediction_pipeline_commits_and_resumes_from_bundle(tmp_path, monkeypat
             return {}
 
     monkeypatch.setattr(predictions, "configure_benchmark", lambda _config: Benchmark())
-    monkeypatch.setattr(predictions, "AutoGluonModel", Model)
+    monkeypatch.setattr(predictions, "EstimatorModel", Model)
     monkeypatch.setattr(predictions, "_time_budget", lambda _seconds: nullcontext())
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda _seed: None)
     monkeypatch.setattr(predictions, "_cleanup_model", lambda _model: None)

@@ -53,7 +53,7 @@ def test_json_edits_control_public_capabilities_and_website(catalog):
     assert spec.supported_tasks == ("classification", "regression")
     assert spec.hidden and spec.training_data_overlap
     assert spec.device == EXECUTION_REGISTRY["FTFM"].device
-    assert spec.adapter == EXECUTION_REGISTRY["FTFM"].adapter
+    assert spec.estimator == EXECUTION_REGISTRY["FTFM"].estimator
     metadata = load_model_metadata(catalog)
     public = dashboard.model_meta("FTFM", metadata)
     assert public["display"] == "Edited FTFM"
@@ -128,9 +128,9 @@ def test_invalid_parent_inheritance_is_rejected(catalog, parent):
 
 def test_all_execution_models_require_metadata(catalog):
     edit_catalog(
-        catalog, lambda rows: rows.remove(next(row for row in rows if row["key"] == "FASTAI"))
+        catalog, lambda rows: rows.remove(next(row for row in rows if row["key"] == "AUTOGLUON"))
     )
-    with pytest.raises(ValueError, match="Missing public metadata.*FASTAI"):
+    with pytest.raises(ValueError, match="Missing public metadata.*AUTOGLUON"):
         load_registry(catalog)
 
 
@@ -144,7 +144,7 @@ def test_packaged_catalog_and_rosters_have_separate_roles(tmp_path, monkeypatch)
     assert not metadata["FTFM"]["training_data_overlap"]
     assert metadata["TABDPT"]["training_data_overlap"]
     roster = json.loads((tmp_path / "configs/models/all.json").read_text())
-    assert {"FASTAI", "TABPFN"}.isdisjoint(row["key"] for row in roster)
+    assert {"FASTAI", "TABPFN", "MITRA"}.isdisjoint(row["key"] for row in roster)
     for path in (tmp_path / "configs/models").glob("*.json"):
         for entry in json.loads(path.read_text()):
             assert PUBLIC_METADATA_FIELDS.isdisjoint(entry)

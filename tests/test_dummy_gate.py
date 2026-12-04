@@ -47,12 +47,10 @@ def test_runner_executes_dummy_first_and_gates_all_peers(
             return None
 
     class Model:
-        def __init__(self, models, **kwargs):
-            self.name = models[0]
-            self.predictor = None
-            self.autogluon_path = ""
+        def __init__(self, factory, task_type, **kwargs):
+            self.name = factory.__name__.removeprefix("create_").upper()
 
-        def fit(self, data, *, groups):
+        def fit(self, data, *, groups=None):
             calls.append(self.name)
             if failure == "time_limit":
                 raise predictions.UnitTimeoutError("unit budget exceeded")
@@ -62,7 +60,7 @@ def test_runner_executes_dummy_first_and_gates_all_peers(
                 )
 
         def predict(self, data):
-            return data[["target"]]
+            return data["target"]
 
         def predict_proba(self, data):
             return pd.DataFrame({0: 1 - data.target, 1: data.target}, index=data.index)
@@ -70,7 +68,7 @@ def test_runner_executes_dummy_first_and_gates_all_peers(
         def get_fit_stats(self):
             return {}
 
-    monkeypatch.setattr(predictions, "AutoGluonModel", Model)
+    monkeypatch.setattr(predictions, "EstimatorModel", Model)
     monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
     monkeypatch.setattr(predictions, "_time_budget", lambda seconds: nullcontext())
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)

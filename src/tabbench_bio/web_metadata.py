@@ -7,6 +7,7 @@ from html import escape as escape_html
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from tabbench_bio.io_utils import read_lf_bytes
 from tabbench_bio.releases import LATEST_RESULTS_URL
 from tabbench_bio.resources import resource_root
 from tabbench_bio.static_pages import detail_url, model_label, write_static_pages
@@ -413,7 +414,7 @@ def write_agent_metadata(site_dir: Path, dashboard: dict) -> None:
     index.write_text(html, encoding="utf-8")
     write_dataset_registry_summary(site_dir)
     skill = resource_root() / "skills" / SKILL_NAME
-    (site_dir / "skill.md").write_bytes(skill.joinpath("SKILL.md").read_bytes())
+    (site_dir / "skill.md").write_bytes(read_lf_bytes(skill.joinpath("SKILL.md")))
     project_url = "https://" + dashboard["meta"]["domain"]
     write_model_registry_summary(site_dir, dashboard)
     write_static_pages(site_dir, dashboard, project_url)

@@ -14,6 +14,7 @@ from tabbench_bio.bio.datasets import get_spec
 from tabbench_bio.bio.fingerprint import spec_fingerprint
 from tabbench_bio.bio.loaders.metagenomics import COHORT_VERSION
 from tabbench_bio.bio.loaders.mgnify import GROUPING_VERSION, grouping_digest
+from tabbench_bio.io_utils import read_lf_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def adopt_cached_dataset(
         assert raw.metadata["grouping_sha256"] == grouping_digest()
     audit = {"reason": reason, "timestamp": datetime.now(UTC).isoformat()}
     if manifest is not None:
-        payload = manifest.read_bytes()
+        payload = read_lf_bytes(manifest)
         frozen = json.loads(payload)
         assert frozen["schema_version"] == 1
         key = f"{bio_id}_0"

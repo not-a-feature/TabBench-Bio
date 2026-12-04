@@ -6,6 +6,8 @@ import sqlite3
 from importlib.metadata import version
 from pathlib import Path
 
+from tabbench_bio.io_utils import read_lf_bytes
+
 
 def metric_algorithm_sha256() -> str:
     root = Path(__file__).parent
@@ -19,7 +21,7 @@ def metric_algorithm_sha256() -> str:
         "metrics/classification.py",
         "metrics/regression.py",
     ):
-        digest.update((root / name).read_bytes())
+        digest.update(read_lf_bytes(root / name))
     for dependency in ("numpy", "pandas", "scikit-learn", "scipy"):
         digest.update(f"{dependency}=={version(dependency)}\n".encode())
     return digest.hexdigest()

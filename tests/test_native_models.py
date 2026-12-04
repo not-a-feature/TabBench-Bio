@@ -1,0 +1,723 @@
+"""Focused tests for EstimatorModel, native baselines, MLP, and TFM factories."""
+
+import ast
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tabbench_bio import predictions
+from tabbench_bio.dataset import TaskType
+from tabbench_bio.model_registry import MODEL_CATEGORY, MODEL_DISPLAY, MODEL_REGISTRY
+from tabbench_bio.models import baselines
+from tabbench_bio.models.estimator import EstimatorModel, estimator_factory, verify_estimator
+from tabbench_bio.predictions import _apply_nan_policy
+from tabbench_bio.tuning import selection_split
+
+
+def _clf_data(n=80, n_classes=3, with_nan=True, with_cat=False):
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame(rng.normal(size=(n, 5)), columns=[f"f{i}" for i in range(5)])
+    if with_cat:
+        frame["cat"] = pd.Series(["x", "y"] * (n // 2), dtype="category")
+    if with_nan:
+        frame.iloc[0, 0] = np.nan
+        frame.iloc[-1, 1] = np.nan
+    labels = np.array([f"cls_{i}" for i in range(n_classes)])
+    frame["target"] = labels[np.arange(n) % n_classes]
+    frame.index = pd.Index([f"row_{i}" for i in range(n)])
+    return frame.iloc[: int(n * 0.75)], frame.iloc[int(n * 0.75) :]
+
+
+def _reg_data(n=80, offset=500.0, scale=25.0, with_nan=True, with_cat=False):
+    rng = np.random.default_rng(11)
+    frame = pd.DataFrame(rng.normal(size=(n, 5)), columns=[f"f{i}" for i in range(5)])
+    if with_cat:
+        frame["cat"] = pd.Series(["x", "y"] * (n // 2), dtype="category")
+    if with_nan:
+        frame.iloc[0, 0] = np.nan
+    frame["target"] = offset + scale * (2.0 * frame["f1"] - frame["f2"])
+    frame.index = pd.Index([f"row_{i}" for i in range(n)])
+    return frame.iloc[: int(n * 0.75)], frame.iloc[int(n * 0.75) :]
+
+
+@pytest.mark.parametrize("key", ["DUMMY", "KNN", "LR", "RF", "XT", "NN_TORCH"])
+@pytest.mark.parametrize("with_cat", [False, True])
+def test_native_baselines_and_mlp_classification_and_regression(key, with_cat):
+    if key == "NN_TORCH":
+        pytest.importorskip("torch")
+    params = {"num_epochs": 5, "hidden_size": 16, "num_layers": 2} if key == "NN_TORCH" else {}
+    train_c, test_c = _clf_data(with_cat=with_cat)
+    clf = EstimatorModel(
+        estimator_factory(key),
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+        params=params,
+    )
+    clf.fit(train_c)
+    proba = clf.predict_proba(test_c)
+    pred = clf.predict(test_c)
+    assert proba.shape == (len(test_c), 3)
+    assert list(proba.columns) == ["cls_0", "cls_1", "cls_2"]
+    assert proba.index.equals(test_c.index)
+    assert pred.index.equals(test_c.index)
+    assert np.isfinite(proba.to_numpy()).all()
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-5)
+    pd.testing.assert_series_equal(pred, proba.idxmax(axis=1).rename("target"))
+
+    train_r, test_r = _reg_data(with_cat=with_cat)
+    reg = EstimatorModel(
+        estimator_factory(key),
+        TaskType.Regression,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+        params=params,
+    )
+    reg.fit(train_r)
+    pred_r = reg.predict(test_r)
+    assert pred_r.shape == (len(test_r),)
+    assert pred_r.index.equals(test_r.index)
+    assert np.isfinite(pred_r.to_numpy()).all()
+    assert 300.0 < float(pred_r.mean()) < 700.0
+
+
+def test_lr_regression_uses_explicit_alpha():
+    est = baselines.create_lr(
+        "regression",
+        num_cpus=1,
+        device="cpu",
+        random_state=0,
+        params={"alpha": 4.0},
+        time_limit=None,
+    )
+    assert est.named_steps["model"].alpha == pytest.approx(4.0)
+
+
+def test_knn_clamps_neighbors_on_small_folds():
+    train = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]})
+    test = pd.DataFrame({"x": [0.5, 2.5]}, index=[10, 11])
+    model = EstimatorModel(estimator_factory("KNN"), TaskType.Classification, num_cpus=1)
+    model.fit(train)
+    assert model.estimator.named_steps["model"].effective_n_neighbors_ == 4
+    proba = model.predict_proba(test)
+    assert proba.shape == (2, 2)
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+
+def test_apply_nan_policy_handles_mixed_types_and_all_nan_columns():
+    train = pd.DataFrame(
+        {
+            "num": [1.0, np.nan, 3.0],
+            "all_nan": [np.nan, np.nan, np.nan],
+            "cat": pd.Series(["a", "b", "a"], dtype="category"),
+            "target": [0, 1, 0],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "num": [np.nan, 5.0],
+            "all_nan": [np.nan, np.nan],
+            "cat": pd.Series(["b", "a"], dtype="category"),
+            "target": [1, 0],
+        }
+    )
+    for policy in ("median", "mean", "zero"):
+        tr_out, te_out = _apply_nan_policy(train, test, policy)
+        assert not tr_out[["num", "all_nan"]].isna().any().any()
+        assert not te_out[["num", "all_nan"]].isna().any().any()
+        assert tr_out["cat"].dtype.name == "category"
+
+
+def test_mlp_deterministic_and_gpu_fail_fast(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from tabbench_bio.models import mlp
+
+    train_c, test_c = _clf_data(n=60, n_classes=2)
+    params = {"num_layers": 2, "hidden_size": 16, "num_epochs": 5, "dropout_prob": 0.1}
+    first = EstimatorModel(
+        mlp.create_mlp,
+        TaskType.Classification,
+        num_cpus=1,
+        device="cpu",
+        random_state=7,
+        params=params,
+    ).fit(train_c)
+    second = EstimatorModel(
+        mlp.create_mlp,
+        TaskType.Classification,
+        num_cpus=1,
+        device="cpu",
+        random_state=7,
+        params=params,
+    ).fit(train_c)
+    pd.testing.assert_frame_equal(first.predict_proba(test_c), second.predict_proba(test_c))
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="CUDA is unavailable"):
+        EstimatorModel(
+            mlp.create_mlp, TaskType.Classification, num_cpus=1, device="cuda", random_state=7
+        ).fit(train_c)
+
+
+def test_estimator_model_validates_targets_groups_and_outputs():
+    single = pd.DataFrame({"x": [1.0, 2.0, 3.0], "target": ["only", "only", "only"]})
+    with pytest.raises(AssertionError, match="1 class"):
+        EstimatorModel(estimator_factory("DUMMY"), TaskType.Classification).fit(single)
+
+    nan_target = pd.DataFrame({"x": [1.0, 2.0, 3.0], "target": [0.0, 1.0, np.nan]})
+    with pytest.raises(AssertionError, match="Missing classification targets"):
+        EstimatorModel(estimator_factory("DUMMY"), TaskType.Classification).fit(nan_target)
+
+    inf_target = pd.DataFrame({"x": [1.0, 2.0, 3.0], "target": [0.0, 1.0, np.inf]})
+    with pytest.raises(AssertionError, match="Non-finite numeric classification targets"):
+        EstimatorModel(estimator_factory("DUMMY"), TaskType.Classification).fit(inf_target)
+
+    valid = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "target": ["a", "b", "a", "b"]})
+    with pytest.raises(AssertionError, match="does not accept biological groups"):
+        EstimatorModel(estimator_factory("DUMMY"), TaskType.Classification).fit(
+            valid, groups=pd.Series([0, 0, 1, 1], index=valid.index)
+        )
+
+    class BrokenClassifier:
+        def fit(self, X, y):
+            self.classes_ = np.array([0, 1])
+            return self
+
+        def predict_proba(self, X):
+            return np.array([[0.7, 0.7]] * len(X))
+
+    bad_clf = EstimatorModel(lambda *a, **kw: BrokenClassifier(), TaskType.Classification)
+    bad_clf.fit(pd.DataFrame({"x": [1.0, 2.0], "target": ["a", "b"]}))
+    with pytest.raises(ValueError, match="Invalid classification probabilities"):
+        bad_clf.predict_proba(pd.DataFrame({"x": [3.0]}))
+
+    class BrokenRegressor:
+        def fit(self, X, y):
+            return self
+
+        def predict(self, X):
+            return np.full(len(X), np.nan)
+
+    bad_reg = EstimatorModel(lambda *a, **kw: BrokenRegressor(), TaskType.Regression)
+    bad_reg.fit(pd.DataFrame({"x": [1.0, 2.0], "target": [10.0, 20.0]}))
+    with pytest.raises(ValueError, match="Invalid regression predictions"):
+        bad_reg.predict(pd.DataFrame({"x": [3.0]}))
+
+
+def test_estimator_model_reorders_permuted_classes():
+    class ReversedClassifier:
+        def fit(self, X, y):
+            self.classes_ = np.array([1, 0])
+            return self
+
+        def predict_proba(self, X):
+            return np.tile([0.8, 0.2], (len(X), 1))
+
+    model = EstimatorModel(lambda *a, **kw: ReversedClassifier(), TaskType.Classification)
+    model.fit(pd.DataFrame({"x": [0.0, 1.0], "target": ["alpha", "beta"]}))
+    proba = model.predict_proba(pd.DataFrame({"x": [2.0]}, index=["q0"]))
+    assert list(proba.columns) == ["alpha", "beta"]
+    np.testing.assert_allclose(proba.to_numpy(), [[0.2, 0.8]])
+
+
+def test_pytabkit_wrapper_handles_groups_continuous_nans_and_small_cells(monkeypatch):
+    seen = {}
+
+    class FakeRealMLP:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def fit(self, X, y, *, X_val, y_val):
+            assert not X.select_dtypes(include=[np.number]).isna().any().any()
+            assert not X_val.select_dtypes(include=[np.number]).isna().any().any()
+            seen["train_index"] = list(X.index)
+            seen["val_index"] = list(X_val.index)
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            assert not X.select_dtypes(include=[np.number]).isna().any().any()
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+    fake_pkg = ModuleType("pytabkit")
+    fake_pkg.RealMLP_TD_Classifier = FakeRealMLP
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    monkeypatch.setitem(sys.modules, "pytabkit", fake_pkg)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    train, test = _clf_data(n=80, n_classes=2, with_nan=True)
+    groups = pd.Series(np.repeat(np.arange(15), 4), index=train.index)
+    model = EstimatorModel(
+        baselines.create_realmlp,
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+    )
+    model.fit(train, groups=groups)
+    train_groups = set(groups.loc[seen["train_index"]])
+    val_groups = set(groups.loc[seen["val_index"]])
+    assert train_groups.isdisjoint(val_groups)
+    assert seen["init"]["n_cv"] == 1 and seen["init"]["n_refit"] == 0
+    assert model.predict_proba(test).shape == (len(test), 2)
+
+    # Small 20-row, 5-class cell expands validation_fraction cleanly instead of failing.
+    small_train, small_test = _clf_data(n=25, n_classes=5, with_nan=True)
+    small_train = pd.concat([small_train, small_test.iloc[:2]])  # 20 rows, 5 classes
+    small_model = EstimatorModel(
+        baselines.create_realmlp, TaskType.Classification, num_cpus=1, device="cpu", random_state=0
+    )
+    small_model.fit(small_train)
+    assert small_model.predict_proba(small_test).shape == (len(small_test), 5)
+
+
+def test_grouped_selection_split_finds_valid_class_balanced_split():
+    # Six pure-class groups (3 per class); seed 1 fails on a single draw but succeeds in bounded search.
+    frame = pd.DataFrame(
+        {"x": np.arange(12, dtype=float), "target": [0] * 6 + [1] * 6},
+    )
+    groups = pd.Series([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5], index=frame.index)
+    train_idx, valid_idx = selection_split(
+        frame, groups, {"validation_fraction": 0.34, "seed": 1}, True
+    )
+    assert set(groups.iloc[train_idx]).isdisjoint(groups.iloc[valid_idx])
+    assert set(frame["target"].iloc[train_idx]) == {0, 1} == set(frame["target"].iloc[valid_idx])
+
+
+def test_wrap_many_class_requires_seed_and_wraps_above_threshold(monkeypatch):
+    pytest.importorskip("torch")
+    from tabbench_bio.models import _tfm
+
+    base = object()
+    assert _tfm.wrap_many_class(base, n_classes=10, max_classes=10, random_state=7) is base
+
+    class FakeManyClass:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    fake_mod = ModuleType("tabpfn_extensions.many_class")
+    fake_mod.ManyClassClassifier = FakeManyClass
+    monkeypatch.setitem(sys.modules, "tabpfn_extensions.many_class", fake_mod)
+    wrapped = _tfm.wrap_many_class(base, n_classes=12, max_classes=10, random_state=7)
+    assert isinstance(wrapped, FakeManyClass)
+    assert wrapped.kwargs == {"estimator": base, "alphabet_size": 10, "random_state": 7}
+
+
+def test_verify_estimator_checks_required_backend_packages(monkeypatch):
+    verify_estimator("RF")
+    monkeypatch.setitem(sys.modules, "xgboost", None)
+    with pytest.raises(ModuleNotFoundError):
+        verify_estimator("XGB")
+    assert "tabpfn_extensions" in MODEL_REGISTRY["REALTABPFN-V2.5"].required_packages
+    assert "tabpfn_extensions" in MODEL_REGISTRY["TABPFN-V3.5"].required_packages
+    assert "tabpfn_extensions" in MODEL_REGISTRY["TABPFN-WIDE-5K-NE3"].required_packages
+    for pkg in ("autogluon.tabular", "catboost", "tabicl", "tabdpt"):
+        assert pkg in MODEL_REGISTRY["AUTOGLUON"].required_packages
+
+
+def test_pytabkit_wrapper_has_zero_validation_leakage_for_categories_and_targets():
+    captured = {}
+
+    class FakePyTabKitReg:
+        def fit(self, X, y, *, X_val, y_val):
+            captured["X_tr"] = X.copy()
+            captured["X_val"] = X_val.copy()
+            captured["y_tr"] = y.copy()
+            captured["y_val"] = y_val.copy()
+            return self
+
+        def predict(self, X):
+            return np.zeros(len(X), dtype=float)
+
+    def make_train(val_cat: str, val_target_scale: float) -> pd.DataFrame:
+        rows = []
+        for idx in range(20):
+            rows.append(
+                {
+                    "num": float(idx) if idx % 3 else np.nan,
+                    "cat": pd.NA if idx == 1 else ("A" if idx < 10 else "B"),
+                    "target": float(idx) * 2.0,
+                }
+            )
+        frame = pd.DataFrame(rows)
+        frame["cat"] = frame["cat"].astype("string")
+        # Perturb rows that fall into the validation split when we run the second pass.
+        frame.attrs["val_cat"] = val_cat
+        frame.attrs["val_target_scale"] = val_target_scale
+        return frame
+
+    base = make_train("B", 1.0)
+    # Identify which rows land in validation for random_state=0.
+    train_idx, valid_idx = selection_split(
+        base, None, {"validation_fraction": 0.2, "seed": 0}, False
+    )
+
+    perturbed = base.copy()
+    perturbed.iloc[valid_idx, perturbed.columns.get_loc("cat")] = "UNSEEN_VAL_CATEGORY"
+    perturbed.iloc[valid_idx, perturbed.columns.get_loc("target")] = 1e6
+
+    runs = []
+    for frame in (base, perturbed):
+        captured.clear()
+        model = EstimatorModel(
+            lambda task, **kw: baselines._PyTabKitEstimator(
+                FakePyTabKitReg(), classification=False, random_state=0
+            ),
+            TaskType.Regression,
+            num_cpus=1,
+            random_state=0,
+        )
+        model.fit(frame)
+        # All columns passed to PyTabKit must be purely numeric and NaN-free.
+        assert all(pd.api.types.is_numeric_dtype(dt) for dt in captured["X_tr"].dtypes)
+        assert not captured["X_tr"].isna().any().any()
+        assert not captured["X_val"].isna().any().any()
+        runs.append((captured["X_tr"], captured["y_tr"], model.predict(frame.iloc[:2])))
+
+    pd.testing.assert_frame_equal(runs[0][0], runs[1][0])
+    pd.testing.assert_series_equal(runs[0][1], runs[1][1])
+    pd.testing.assert_series_equal(runs[0][2], runs[1][2])
+
+
+def test_nullable_string_and_boolean_columns_do_not_crash_native_encoders():
+    rng = np.random.default_rng(1)
+    X_train = pd.DataFrame(
+        {
+            "num": rng.normal(size=24),
+            "txt": pd.Series(["a", pd.NA, "b", "a"] * 6, dtype="string"),
+            "flag": pd.Series([True, False, pd.NA, True] * 6, dtype="boolean"),
+            "target": [0, 1] * 12,
+        }
+    )
+    X_test = pd.DataFrame(
+        {
+            "num": rng.normal(size=6),
+            "txt": pd.Series(["a", pd.NA, "unseen", "b", "a", pd.NA], dtype="string"),
+            "flag": pd.Series([pd.NA, True, False, True, pd.NA, False], dtype="boolean"),
+        }
+    )
+    for key in ("LR", "RF", "KNN"):
+        model = EstimatorModel(estimator_factory(key), TaskType.Classification, num_cpus=1)
+        model.fit(X_train)
+        proba = model.predict_proba(X_test)
+        assert proba.shape == (6, 2)
+        np.testing.assert_allclose(proba.sum(axis=1), 1.0, rtol=0.0, atol=1e-5)
+
+    torch = pytest.importorskip("torch")
+    assert torch is not None
+    from tabbench_bio.models import _tfm
+
+    mlp = EstimatorModel(
+        estimator_factory("NN_TORCH"),
+        TaskType.Classification,
+        num_cpus=1,
+        params={"num_epochs": 2, "hidden_size": 16},
+    )
+    mlp.fit(X_train)
+    assert mlp.predict_proba(X_test).shape == (6, 2)
+
+    enc = _tfm.CategoricalEncoder()
+    enc_tr = enc.fit_transform(X_train.drop(columns="target"))
+    enc_te = enc.transform(X_test)
+    assert enc_tr.shape == (24, 3) and enc_te.shape == (6, 3)
+
+
+def test_grouped_selection_split_handles_rare_minority_groups_deterministically():
+    # 100 two-row groups where only 2 groups carry the minority class (seed 216 misses 16 GSS draws).
+    groups = pd.Series(np.repeat(np.arange(100), 2))
+    target = np.zeros(200, dtype=int)
+    target[:4] = 1  # groups 0 and 1
+    frame = pd.DataFrame({"x": np.arange(200, dtype=float), "target": target})
+    spec = {"validation_fraction": 0.2, "seed": 216}
+    train_idx, valid_idx = selection_split(frame, groups, spec, True)
+    assert set(groups.iloc[train_idx]).isdisjoint(groups.iloc[valid_idx])
+    assert set(frame["target"].iloc[train_idx]) == {0, 1}
+    assert set(frame["target"].iloc[valid_idx]) == {0, 1}
+    train_idx2, valid_idx2 = selection_split(frame, groups, spec, True)
+    np.testing.assert_array_equal(train_idx, train_idx2)
+    np.testing.assert_array_equal(valid_idx, valid_idx2)
+
+
+def test_estimator_rejects_fractional_classes_and_out_of_range_probabilities():
+    train = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]})
+    test = pd.DataFrame({"x": [0.5, 2.5]})
+
+    class FractionalClasses:
+        def fit(self, X, y):
+            self.classes_ = np.array([0.2, 1.2])
+            return self
+
+        def predict_proba(self, X):
+            return np.full((len(X), 2), 0.5)
+
+    with pytest.raises(AssertionError, match="Non-integer"):
+        EstimatorModel(
+            lambda task, **kw: FractionalClasses(), TaskType.Classification, num_cpus=1
+        ).fit(train)
+
+    class OverOneProba:
+        def fit(self, X, y):
+            self.classes_ = np.array([0, 1])
+            return self
+
+        def predict_proba(self, X):
+            return np.tile([1.00001, 0.0], (len(X), 1))
+
+    model = EstimatorModel(lambda task, **kw: OverOneProba(), TaskType.Classification, num_cpus=1)
+    model.fit(train)
+    with pytest.raises(ValueError, match="Invalid classification probabilities"):
+        model.predict_proba(test)
+
+
+def test_checked_xgb_fails_fast_when_cuda_falls_back_to_cpu(monkeypatch):
+    class FakeBooster:
+        def save_config(self):
+            return '{"learner": {"generic_param": {"device": "cpu"}}}'
+
+    class FakeXGB:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            self.classes_ = np.array([0, 1])
+            return self
+
+        def get_booster(self):
+            return FakeBooster()
+
+        def predict_proba(self, X):
+            return np.full((len(X), 2), 0.5)
+
+    fake_xgb = ModuleType("xgboost")
+    fake_xgb.build_info = lambda: {"USE_CUDA": True}
+    fake_xgb.XGBClassifier = FakeXGB
+    monkeypatch.setitem(sys.modules, "xgboost", fake_xgb)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+
+    train = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": [0, 1, 0, 1]})
+    model = EstimatorModel(
+        estimator_factory("XGB"), TaskType.Classification, num_cpus=1, device="cuda"
+    )
+    with pytest.raises(RuntimeError, match="XGBoost ran on 'cpu'"):
+        model.fit(train)
+
+    fake_xgb.build_info = lambda: {"USE_CUDA": False}
+    with pytest.raises(RuntimeError, match="lacks CUDA support"):
+        EstimatorModel(estimator_factory("XGB"), TaskType.Classification, num_cpus=1, device="cuda")
+
+
+def test_compute_predictions_fails_fast_on_retired_model_key(monkeypatch):
+    monkeypatch.setattr(predictions, "ResultRepository", lambda *a: pytest.fail("Wrote results"))
+    with pytest.raises(AssertionError, match="Unknown or retired model"):
+        predictions.compute_predictions({"subsample": None, "models": ["TABICL"]})
+    with pytest.raises(AssertionError, match="Model overrides are only supported for AUTOGLUON"):
+        predictions.compute_predictions(
+            {"subsample": None, "models": ["RF"], "model_overrides": {"RF": {"optimize": True}}}
+        )
+    monkeypatch.setattr(predictions, "_load_autogluon_model", lambda: object)
+    with pytest.raises(AssertionError, match="AUTOGLUON does not support ensemble=false"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["AUTOGLUON"],
+                "model_overrides": {"AUTOGLUON": {"ensemble": False}},
+            }
+        )
+    with pytest.raises(AssertionError, match="Unsupported AUTOGLUON override"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["AUTOGLUON"],
+                "model_overrides": {"AUTOGLUON": {"optimize": True}},
+            }
+        )
+    with pytest.raises(AssertionError, match="Unknown or retired model in model_overrides"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["RF"],
+                "model_overrides": {"AUTOGLUON_TYPO": {"presets": "extreme"}},
+            }
+        )
+    with pytest.raises(AssertionError, match="AUTOGLUON presets must be a non-empty string"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["AUTOGLUON"],
+                "model_overrides": {"AUTOGLUON": {"presets": 123}},
+            }
+        )
+    with pytest.raises(AssertionError, match="would leak validation statistics"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["REALMLP"],
+                "nan_policy": {"REALMLP": "median"},
+            }
+        )
+    with pytest.raises(AssertionError, match="Unknown nan_policy"):
+        predictions.compute_predictions(
+            {"subsample": None, "models": ["RF"], "nan_policy": {"RF": "medain"}}
+        )
+    with pytest.raises(AssertionError, match="Unknown or retired model in nan_policy"):
+        predictions.compute_predictions(
+            {"subsample": None, "models": ["RF"], "nan_policy": {"TABICL": "median"}}
+        )
+    with pytest.raises(AssertionError, match="Non-canonical model key in model_overrides"):
+        predictions.compute_predictions(
+            {
+                "subsample": None,
+                "models": ["AUTOGLUON"],
+                "model_overrides": {"autogluon": {"presets": "extreme"}},
+            }
+        )
+
+
+def test_force_cpu_skips_gpu_hardware_requirement_in_preflight(monkeypatch, tmp_path):
+    seen = {}
+
+    class StopError(RuntimeError):
+        pass
+
+    def fake_hw(*, gpu_required):
+        seen["gpu_required"] = gpu_required
+        raise StopError("checked hardware")
+
+    monkeypatch.setenv("TABBENCH_FORCE_CPU", "1")
+    monkeypatch.setattr(predictions, "check_reference_hardware", fake_hw)
+    with pytest.raises(StopError):
+        predictions.compute_predictions(
+            {"subsample": None, "models": ["XGB"], "output_dir": str(tmp_path)}
+        )
+    assert seen["gpu_required"] is False
+
+
+def test_estimator_rejects_duplicate_features_and_mislabeled_proba_dataframe():
+    dup_train = pd.DataFrame([[0.0, 1.0, 0], [1.0, 0.0, 1]], columns=["x", "x", "target"])
+    with pytest.raises(AssertionError, match="Duplicate columns"):
+        EstimatorModel(estimator_factory("RF"), TaskType.Classification, num_cpus=1).fit(dup_train)
+
+    train = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]})
+    test = pd.DataFrame({"x": [0.5, 2.5]}, index=[10, 20])
+
+    class DupFrameProba:
+        def fit(self, X, y):
+            self.classes_ = np.array([0, 1])
+            return self
+
+        def predict_proba(self, X):
+            return pd.DataFrame([[0.4, 0.6], [0.7, 0.3]], index=X.index, columns=[1, 1])
+
+    model = EstimatorModel(lambda task, **kw: DupFrameProba(), TaskType.Classification, num_cpus=1)
+    model.fit(train)
+    with pytest.raises(AssertionError, match="duplicates"):
+        model.predict_proba(test)
+
+    class ReversedIndexProba:
+        def fit(self, X, y):
+            self.classes_ = np.array([0, 1])
+            return self
+
+        def predict_proba(self, X):
+            return pd.DataFrame([[0.4, 0.6], [0.7, 0.3]], index=X.index[::-1], columns=[0, 1])
+
+    rev_model = EstimatorModel(
+        lambda task, **kw: ReversedIndexProba(), TaskType.Classification, num_cpus=1
+    )
+    rev_model.fit(train)
+    with pytest.raises(AssertionError, match="index is misaligned"):
+        rev_model.predict_proba(test)
+
+
+def test_selection_split_handles_overlapping_group_cycles_and_rare_iid_classes():
+    # Grouped counterexample: g0={0,2}, g1={0}, g2={1,2}, g3={1} -> feasible split {g0,g3}/{g1,g2}.
+    groups = pd.Series(["g0", "g0", "g1", "g1", "g2", "g2", "g3", "g3"])
+    frame = pd.DataFrame({"x": np.arange(8, dtype=float), "target": [0, 2, 0, 0, 1, 2, 1, 1]})
+    spec = {"validation_fraction": 0.2, "seed": 0}
+    tr, va = selection_split(frame, groups, spec, True)
+    assert set(groups.iloc[tr]).isdisjoint(groups.iloc[va])
+    assert set(frame["target"].iloc[tr]) == {0, 1, 2} == set(frame["target"].iloc[va])
+
+    # Ten disjoint 4-group paths where each edge has its own class.
+    path_groups, path_targets = [], []
+    cls_id = 0
+    for comp in range(10):
+        g = [f"c{comp}_g{i}" for i in range(4)]
+        c0, c1, c2 = cls_id, cls_id + 1, cls_id + 2
+        cls_id += 3
+        for grp, lbl in (
+            (g[0], c0),
+            (g[1], c0),
+            (g[1], c1),
+            (g[2], c1),
+            (g[2], c2),
+            (g[3], c2),
+        ):
+            path_groups.append(grp)
+            path_targets.append(lbl)
+    path_frame = pd.DataFrame(
+        {"x": np.arange(len(path_targets), dtype=float), "target": path_targets}
+    )
+    tr_p, va_p = selection_split(path_frame, pd.Series(path_groups), spec, True)
+    assert set(pd.Series(path_groups).iloc[tr_p]).isdisjoint(pd.Series(path_groups).iloc[va_p])
+    assert (
+        set(path_frame["target"].iloc[tr_p])
+        == set(path_targets)
+        == set(path_frame["target"].iloc[va_p])
+    )
+
+    # Two-group holdout with validation_fraction=0.8 must clamp to 1 validation group cleanly.
+    two_grp = pd.Series(["g0", "g0", "g1", "g1"])
+    two_frame = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": [0, 1, 0, 1]})
+    tr2, va2 = selection_split(two_frame, two_grp, {"validation_fraction": 0.8, "seed": 0}, True)
+    assert set(two_grp.iloc[tr2]).isdisjoint(two_grp.iloc[va2])
+    assert set(two_frame["target"].iloc[tr2]) == {0, 1} == set(two_frame["target"].iloc[va2])
+
+    # IID counterexamples: 18 class-0 rows and 2 class-1 rows with 20% and 80% validation.
+    iid_frame = pd.DataFrame({"x": np.arange(20, dtype=float), "target": [0] * 18 + [1, 1]})
+    for frac, expected_val in ((0.2, 4), (0.8, 16)):
+        tr_iid, va_iid = selection_split(
+            iid_frame, None, {"validation_fraction": frac, "seed": 0}, True
+        )
+        assert len(va_iid) == expected_val and len(tr_iid) == 20 - expected_val
+        assert (
+            set(iid_frame["target"].iloc[tr_iid]) == {0, 1} == set(iid_frame["target"].iloc[va_iid])
+        )
+
+
+def test_public_display_and_category_preserve_retired_historical_models():
+    assert MODEL_DISPLAY["TABDPT"] == "TabDPT"
+    assert MODEL_CATEGORY["TABDPT"] == "Tabular Foundation"
+    assert MODEL_DISPLAY["MITRA"] == "MITRA"
+    assert MODEL_CATEGORY["CAT"] == "Gradient Boosting"
+
+
+def test_zero_autogluon_imports_in_peer_codepaths():
+    root = Path(__file__).resolve().parents[1] / "src/tabbench_bio"
+    files = list((root / "models").glob("*.py")) + [
+        root / "predictions.py",
+        root / "doctor.py",
+        root / "model_run.py",
+        root / "tuning.py",
+        root / "model_registry.py",
+        root / "time_budget.py",
+    ]
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith("autogluon"), f"{path}: imports {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("autogluon"), f"{path}: imports {node.module}"
+    for key, spec in MODEL_REGISTRY.items():
+        if key != "AUTOGLUON":
+            assert spec.estimator is not None

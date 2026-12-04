@@ -3,7 +3,7 @@
     "key": "XGB-TUNED",
     "base_model": "XGB",
     "tuning": {
-      "protocol": "holdout-grid-v1",
+      "protocol": "holdout-grid-v2",
       "selection": "inner_holdout",
       "validation_fraction": 0.2,
       "seed": 42,

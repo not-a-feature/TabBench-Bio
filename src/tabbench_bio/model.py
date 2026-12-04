@@ -1,180 +1,85 @@
-"""AutoGluon-based model wrapper for the TabBench-Bio pipeline.
+"""Optional AutoGluon reference wrapper (strictly for the ``AUTOGLUON`` key).
 
-The :class:`AutoGluonModel` class wraps AutoGluon's ``TabularPredictor`` with a
-simplified fit/predict API and adds:
-
-- Model-name → AutoGluon hyperparameter resolution for individual built-in and
-  tabular foundation models
-- Native AutoGluon preset execution for the ``AUTOGLUON`` reference
-- Target rescaling for regression (zero-mean / unit-variance)
-- GPU/CPU resource detection (SLURM-aware)
-- A safety net that disables bagging when a dataset is too small to fold
-
-See Also
---------
-- AutoGluon: https://auto.gluon.ai
+Peer models run directly through :class:`tabbench_bio.models.estimator.EstimatorModel`
+without AutoGluon. This module is imported lazily only when ``AUTOGLUON`` is requested.
 """
 
 import logging
 import os
 import shutil
 import uuid
-from contextlib import nullcontext
-from importlib import import_module
 from typing import Any
 
+import numpy as np
 import torch
 from pandas import DataFrame, Series
 
 from tabbench_bio.dataset import TaskType
 from tabbench_bio.metrics import PRIMARY_CLF_METRIC, PRIMARY_REG_METRIC
-from tabbench_bio.model_registry import MODEL_REGISTRY, canonical_model_key
+from tabbench_bio.models.estimator import resolve_num_cpus
 
 try:
     from autogluon.common import TabularDataset
     from autogluon.tabular import TabularPredictor
 except ImportError as _ag_err:
     raise ImportError(
-        "tabbench_bio.model requires autogluon. Install with: "
-        "pip install -r requirements-autogluon-fork.txt && pip install 'tabbench-bio[autogluon]'"
+        "Running the AUTOGLUON reference requires the optional autogluon environment. "
+        "Install with: pip install -r environments/autogluon.txt"
     ) from _ag_err
 
 logger = logging.getLogger(__name__)
 
-
-def _resolve_hyperparameters(models: list[str], num_gpus: int) -> dict:
-    """Map model-name strings to an AutoGluon ``hyperparameters`` dict.
-
-    Each name is resolved against AutoGluon's model registry so that both
-    built-in models (``GBM``, ``RF``, ``LR``, ...) and tabular foundation models
-    (``TABPFN``, ``TABDPT``, ``REALMLP``, ...) work.  GPU-capable foundation
-    models receive ``ag.num_gpus=1`` when a GPU is available. Registry and adapter
-    import errors propagate before fitting.
-    """
-    from autogluon.tabular.registry import ag_model_registry
-
-    gpu_arg = {"ag.num_gpus": 1} if num_gpus > 0 else {}
-    hp: dict = {}
-    for name in models:
-        key = canonical_model_key(name)
-        if key in MODEL_REGISTRY and MODEL_REGISTRY[key].adapter is not None:
-            spec = MODEL_REGISTRY[key]
-            module, class_name = spec.adapter.split(":")
-            cls = vars(import_module(module))[class_name]
-            hp[cls] = [{**gpu_arg, **dict(spec.hyperparameters)}]
-            continue
-        cls = ag_model_registry.key_to_cls(key)
-        assert isinstance(cls, type), f"Unknown AutoGluon model key: {key}"
-        hp[cls] = [{**gpu_arg}]
-        if key == "KNN":
-            # Molecular fingerprints are numeric binary features, tagged bool by AutoGluon.
-            hp[cls][0]["ag.ignored_type_group_special"] = []
-    return hp
+# Reserve 10% of the total wall-clock unit budget for inference so AutoGluon's
+# preset does not exhaust 100% of the budget during fit() and time out on predict.
+_FIT_BUDGET_FRACTION = 0.9
 
 
 class AutoGluonModel:
-    """Wrapper around AutoGluon's ``TabularPredictor``.
-
-    Exposes a ``fit / predict`` API compatible with the benchmark pipeline.
-
-    Parameters
-    ----------
-    models : list[str]
-        Model names (e.g. ``["GBM", "RF", "TABPFN"]``).  Pass ``["AUTOGLUON"]``
-        to run the configured AutoGluon preset without overriding its native portfolio.
-    ensemble : bool
-        Enable AutoGluon bagging/stacking (default ``True``).  Automatically
-        disabled for tiny or singleton-class datasets.
-    optimize : bool
-        Enable HPO via Bayesian search (default ``True``).  Mutually exclusive
-        with bagging.
-    num_hpo_trials : int
-        Maximum HPO trials when *optimize* is ``True`` (default 0 = unlimited).
-    task_type : TaskType
-        Task type for metric selection and problem-type mapping.
-    autogluon_time_limit : int
-        Total training time budget in seconds (default 60).
-    autogluon_presets : str
-        AutoGluon preset string (default ``"best_quality"``).
-    autogluon_path : str | None
-        Base directory for AutoGluon model artefacts.
-
-    Examples
-    --------
-    ::
-
-        model = AutoGluonModel(
-            models=["GBM"],
-            task_type=TaskType.Regression,
-            autogluon_time_limit=300,
-        )
-        model.fit(train_df)
-        predictions = model.predict(test_df)
-    """
+    """Minimal AutoGluon wrapper for the native ``AUTOGLUON`` AutoML reference."""
 
     def __init__(
         self,
-        models: list[str],
-        ensemble: bool = True,
-        optimize: bool = True,
-        num_hpo_trials: int = 0,
+        models: list[str] = ("AUTOGLUON",),
         task_type: TaskType = TaskType.Regression,
         autogluon_time_limit: int = 60,
-        autogluon_presets: str = "best_quality",
+        autogluon_presets: str = "extreme",
         autogluon_path: str | None = None,
-        parameter_overrides: dict | None = None,
+        device: str = "cpu",
     ) -> None:
-        self.task_type = task_type
         self.models = list(models)
-        self.parameter_overrides = dict(parameter_overrides or {})
-        assert not self.parameter_overrides or len(models) == 1
-        self._autogluon_native = "AUTOGLUON" in [m.upper() for m in models]
-        if not self._autogluon_native:
-            _resolve_hyperparameters(self.models, 0)
-
+        assert [m.upper() for m in self.models] == ["AUTOGLUON"], (
+            f"AutoGluonModel only supports the AUTOGLUON AutoML reference, got {self.models}"
+        )
+        assert device in ("cpu", "cuda"), f"Invalid device: {device!r}"
+        self.device = device
+        self.task_type = task_type
         if task_type == TaskType.Regression:
             self.metric: str = PRIMARY_REG_METRIC
             self.problem_type: str | None = "regression"
         elif task_type == TaskType.Classification:
-            # Fit and rank on the same metric: this is the leaderboard's primary metric, so
-            # AutoGluon's internal model selection and ensemble weighting optimise exactly
-            # what the published ranking reports.
-            #
-            # HPO trial scoring in autogluon_fork passes the (N, K) proba matrix into
-            # sklearn's label-based scorers without argmax-converting it, which raises a
-            # length mismatch on multi-class datasets; log_loss is proba-native and bypasses
-            # that codepath, so an HPO run necessarily selects on a different objective than
-            # it reports. No benchmarked model runs HPO (see config.model_overrides).
-            self.metric = "log_loss" if optimize else PRIMARY_CLF_METRIC
-            # Resolved from the training labels in fit(): forcing "multiclass" would push a
-            # binary task down AutoGluon's multi-class objectives (softmax rather than
-            # logistic, and no binary-specific handling), so the measured number would
-            # reflect a harness override rather than the model's own defaults.
+            self.metric = PRIMARY_CLF_METRIC
             self.problem_type = None
         else:
             raise ValueError(f"Unsupported task type: {task_type}")
 
+        assert autogluon_time_limit > 0, f"time_limit must be > 0, got {autogluon_time_limit}"
         self.label = "target"
         self.autogluon_path = os.path.join(
             autogluon_path or os.path.join(".cache", "autogluon"),
             uuid.uuid4().hex,
         )
-
         self.time_limit = autogluon_time_limit
+        self.fit_time_limit = min(
+            float(autogluon_time_limit),
+            max(1.0, float(autogluon_time_limit) * _FIT_BUDGET_FRACTION),
+        )
         self.presets: Any = autogluon_presets
-        self.ensemble = ensemble
-        self.optimize = optimize
-        self.num_hpo_trials = num_hpo_trials
-
-        self._target_mean: float | None = None
-        self._target_std: float | None = None
         self._leaderboard: DataFrame | None = None
+        self._train_classes: set | None = None
+        self.predictor: TabularPredictor | None = None
 
         if os.path.exists(self.autogluon_path):
             shutil.rmtree(self.autogluon_path)
-
-        # Built in fit(), once the training labels have fixed the problem type.
-        self.predictor: TabularPredictor | None = None
 
     def fit(
         self,
@@ -183,89 +88,30 @@ class AutoGluonModel:
         *,
         groups: Series | None = None,
     ) -> TabularPredictor:
-        """Fit the predictor on *data_train*.
+        num_cpus = resolve_num_cpus()
+        if self.device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("AUTOGLUON requested a GPU, but CUDA is unavailable.")
+        num_gpus = 1 if self.device == "cuda" else 0
 
-        Parameters
-        ----------
-        data_train : DataFrame
-            Training data.  The last column must be ``"target"``.
-        raise_on_no_models_fitted : bool
-            Passed directly to AutoGluon (default ``True``).
-        groups : Series | None
-            Biological independence units indexed by the training row IDs. Repeated
-            units stay together in internal holdouts, bagging, and dynamic stacking.
-
-        Returns
-        -------
-        autogluon.tabular.TabularPredictor
-        """
-        num_cpus = int(
-            os.environ["TABBENCH_MODEL_CPUS"]
-            if "TABBENCH_MODEL_CPUS" in os.environ
-            else os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count())
-        )
-        num_gpus = min(1, torch.cuda.device_count())
-
-        fit_args = {
-            "time_limit": self.time_limit,
+        fit_args: dict[str, Any] = {
+            "time_limit": self.fit_time_limit,
             "presets": self.presets,
             "raise_on_no_models_fitted": raise_on_no_models_fitted,
-            # Level 2 retains the model-level rejection reason in each transactional log;
-            # level 1 reports only the outer "no models fitted" exception.
             "verbosity": 2,
             "num_gpus": num_gpus,
             "num_cpus": num_cpus,
         }
 
-        if not self._autogluon_native:
-            # Preserve fit/refit errors instead of falling back to a holdout-only model.
-            fit_args["raise_on_model_failure"] = True
-            # Preserve the established peer protocol: refit the selected configuration on
-            # train+validation data and use that model for held-out prediction.
-            fit_args["ag_args_fit"] = {
-                # The grid deliberately evaluates models beyond their regular declared
-                # feature range. Preserve every other AutoGluon constraint and let the
-                # model itself determine whether the selected operating point is viable.
-                "ag.max_features": None,
-                "ag.max_memory_usage_ratio": 100.0,
-            }
-            fit_args["ag_args_ensemble"] = {"fold_fitting_strategy": "sequential_local"}
-            fit_args["refit_full"] = True
-            fit_args["set_best_to_refit_full"] = True
-            fit_args["hyperparameters"] = _resolve_hyperparameters(self.models, num_gpus)
-            if self.parameter_overrides:
-                for configurations in fit_args["hyperparameters"].values():
-                    assert len(configurations) == 1
-                    configurations[0].update(self.parameter_overrides)
-            if not self.ensemble:
-                fit_args["num_bag_folds"] = 0
-                fit_args["num_stack_levels"] = 0
-
-            if self.optimize:
-                fit_args["hyperparameter_tune_kwargs"] = {
-                    "searcher": "bayes",
-                    "scheduler": "local",
-                    "resources": {
-                        "num_cpus": max(1, num_cpus // 4),
-                        "num_gpus": 1 if num_gpus > 0 else 0,
-                    },
-                }
-                if self.num_hpo_trials > 0:
-                    fit_args["hyperparameter_tune_kwargs"]["num_trials"] = self.num_hpo_trials
-            else:
-                fit_args["hyperparameter_tune_kwargs"] = None
-
         tabular_data = TabularDataset(data_train)
-        n_samples = len(tabular_data)
 
-        # Resolve the classification problem type from the training labels rather than
-        # forcing one, so a two-class task is fit through AutoGluon's binary path.
         if self.problem_type is None:
-            n_classes = int(tabular_data[self.label].nunique())
+            classes = set(tabular_data[self.label].dropna().unique())
+            n_classes = len(classes)
             assert n_classes >= 2, f"{n_classes} class(es) in the training split; cannot fit."
+            self._train_classes = classes
             self.problem_type = "binary" if n_classes == 2 else "multiclass"
 
-        predictor_args = {}
+        predictor_args: dict[str, Any] = {}
         if groups is not None:
             assert groups.index.equals(data_train.index), "Training groups are misaligned"
             assert not groups.isna().any(), "Missing biological training groups"
@@ -284,14 +130,6 @@ class AutoGluonModel:
                 tabular_data[group_column] = groups
                 fit_args["validation_structure"] = {"group_on": group_column}
                 predictor_args["learner_kwargs"] = {"ignored_columns": [group_column]}
-                if not self._autogluon_native and "MITRA" in [name.upper() for name in self.models]:
-                    # MITRA creates a fresh row-level validation split when refit receives
-                    # no X_val. Retain the model fitted with the explicit grouped holdout.
-                    fit_args["refit_full"] = False
-                    fit_args["set_best_to_refit_full"] = False
-                    logger.info(
-                        "Grouped MITRA: retaining the group-validated fit; full refit would resplit rows."
-                    )
 
         self.predictor = TabularPredictor(
             label=self.label,
@@ -300,106 +138,73 @@ class AutoGluonModel:
             path=self.autogluon_path,
             **predictor_args,
         )
+        self.predictor.fit(tabular_data, **fit_args)
 
-        # Safety net: disable bagging when the dataset is too small to fold cleanly.
-        n_bag_folds = 8
-        if not self._autogluon_native and "num_bag_folds" not in fit_args:
-            disable_reason = None
-            if n_samples < 20:
-                disable_reason = f"only {n_samples} training samples"
-            elif self.problem_type in ("binary", "multiclass"):
-                min_class = int(tabular_data[self.label].value_counts().min())
-                if min_class < n_bag_folds:
-                    disable_reason = f"min class count {min_class} < {n_bag_folds} folds"
-            if disable_reason:
-                fit_args["num_bag_folds"] = 0
-                fit_args["num_stack_levels"] = 0
-                logger.warning("Disabled bagging: %s.", disable_reason)
-
-        # Rescale regression target to zero-mean / unit-variance for stability
-        if self.problem_type == "regression" and not self._autogluon_native:
-            self._target_mean = float(tabular_data[self.label].mean())
-            self._target_std = float(tabular_data[self.label].std()) or 1.0
-            tabular_data = tabular_data.copy()
-            tabular_data[self.label] = (
-                tabular_data[self.label] - self._target_mean
-            ) / self._target_std
-
-        uses_mitra = any(model.upper() == "MITRA" for model in self.models)
-        if uses_mitra:
-            from tabbench_bio.models.mitra_limits import mitra_actual_sample_limits
-
-            mitra_limits = mitra_actual_sample_limits()
-        else:
-            mitra_limits = nullcontext()
-
-        with mitra_limits:
-            self.predictor.fit(tabular_data, **fit_args)
-
-        try:
-            self._leaderboard = self.predictor.leaderboard(silent=True)
-        except Exception:
-            self._leaderboard = None
-
+        self._leaderboard = self.predictor.leaderboard(silent=True)
         if self._leaderboard is not None and not self._leaderboard.empty:
             lb_str = self._leaderboard[["model", "score_val", "fit_time"]].to_string(index=False)
             logger.info("AutoGluon leaderboard:\n%s", lb_str)
 
         return self.predictor
 
-    def predict(self, data_test: DataFrame):
-        """Predict labels/values for *data_test*.
-
-        For regression tasks, predictions are inverse-transformed back to the
-        original target scale.
-        """
+    def predict(self, data_test: DataFrame) -> Series:
+        assert self.predictor is not None
         test_input = (
             data_test if isinstance(data_test, TabularDataset) else TabularDataset(data_test)
         )
         predictions = self.predictor.predict(test_input)
+        assert predictions.index.equals(data_test.index), "AutoGluon predictions misaligned"
+        if self.problem_type == "regression":
+            values = np.asarray(predictions, dtype=float)
+            if values.shape != (len(data_test),) or not np.isfinite(values).all():
+                raise ValueError("Invalid regression predictions")
+        return predictions.rename("target")
 
-        if (
-            self.problem_type == "regression"
-            and self._target_mean is not None
-            and self._target_std is not None
-        ):
-            predictions = predictions * self._target_std + self._target_mean
-
-        return predictions
-
-    def predict_proba(self, data_test: DataFrame):
-        """Return class probabilities for *data_test* (classification only).
-
-        Returns a DataFrame with one column per class and the same index as the
-        test set. Raises ValueError for regression tasks.
-        """
+    def predict_proba(self, data_test: DataFrame) -> DataFrame:
+        assert self.predictor is not None
         if self.problem_type == "regression":
             raise ValueError("predict_proba is not available for regression tasks.")
         test_input = (
             data_test if isinstance(data_test, TabularDataset) else TabularDataset(data_test)
         )
-        return self.predictor.predict_proba(test_input)
+        proba = self.predictor.predict_proba(test_input)
+        assert proba.index.equals(data_test.index), "AutoGluon probabilities misaligned"
+        assert proba.columns.is_unique, "AutoGluon probability columns contain duplicates"
+        if self._train_classes is not None:
+            assert set(proba.columns) == self._train_classes and len(proba.columns) == len(
+                self._train_classes
+            ), "AutoGluon probability columns do not match training classes"
+        values = np.asarray(proba, dtype=float)
+        expected_cols = (
+            len(self._train_classes) if self._train_classes is not None else proba.shape[1]
+        )
+        if (
+            values.ndim != 2
+            or values.shape != (len(data_test), expected_cols)
+            or not np.isfinite(values).all()
+            or (values < 0.0).any()
+            or (values > 1.0).any()
+            or not np.allclose(values.sum(axis=1), 1.0, rtol=0.0, atol=1e-6)
+        ):
+            raise ValueError("Invalid classification probabilities")
+        return proba
+
+    def predict_from_proba(self, y_proba: DataFrame) -> Series:
+        """Derive labels from probabilities, preserving AutoGluon's calibrated decision threshold."""
+        assert self.predictor is not None
+        labels = self.predictor.predict_from_proba(y_proba)
+        assert labels.index.equals(y_proba.index), "AutoGluon labels misaligned with probabilities"
+        return labels.rename("target")
 
     def get_fit_stats(self) -> dict:
-        """Return training statistics from AutoGluon's leaderboard.
-
-        Returns
-        -------
-        dict
-            Keys: ``n_models_trained``, ``n_base_models``,
-            ``ag_total_fit_time_s``, ``ag_time_per_model_s``.
-            Empty dict when no leaderboard is available.
-        """
         lb = self._leaderboard
         if lb is None or lb.empty:
             return {}
-
         n_total = len(lb)
         is_ensemble = lb["model"].str.contains("Ensemble|Stack", case=False, na=False)
         n_base = int((~is_ensemble).sum())
         ag_total = float(lb["fit_time"].sum()) if "fit_time" in lb.columns else None
         ag_per = (ag_total / n_base) if (ag_total is not None and n_base > 0) else None
-
         return {
             "n_models_trained": n_total,
             "n_base_models": n_base,
