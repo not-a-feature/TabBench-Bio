@@ -35,8 +35,8 @@ def check_metadata(root: Path) -> list[str]:
         profile = root / "environments" / f"{spec.environment}.txt"
         if not profile.is_file():
             problems.append(f"{key}: missing environment profile {profile}")
-        if spec.adapter is not None:
-            module, _ = spec.adapter.split(":")
+        if spec.adapter is not None or spec.estimator is not None:
+            module, _ = (spec.adapter or spec.estimator).split(":")
             if importlib.util.find_spec(module) is None:
                 problems.append(f"{key}: missing adapter module {module}")
     return problems
@@ -115,8 +115,11 @@ def check_adapter(key: str) -> list[str]:
         [
             python,
             "-c",
-            "import sys; from tabbench_bio.model import _resolve_hyperparameters; "
-            "_resolve_hyperparameters([sys.argv[1]], 0) if sys.argv[1] != 'AUTOGLUON' else None",
+            "import sys; from tabbench_bio.models.estimator import estimator_factory; "
+            "key=sys.argv[1];\n"
+            "if estimator_factory(key) is None and key != 'AUTOGLUON':\n"
+            "    from tabbench_bio.model import _resolve_hyperparameters\n"
+            "    _resolve_hyperparameters([key], 0)",
             key,
         ],
         env=environment,

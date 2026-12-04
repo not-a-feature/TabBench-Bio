@@ -13,6 +13,7 @@ class ExecutionSpec:
     adapter: str | None = None
     aliases: tuple[str, ...] = ()
     hyperparameters: tuple[tuple[str, object], ...] = ()
+    estimator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class ModelSpec:
     adapter: str | None = None
     aliases: tuple[str, ...] = ()
     hyperparameters: tuple[tuple[str, object], ...] = ()
+    estimator: str | None = None
 
 
 EXECUTION_REGISTRY = {
@@ -95,6 +97,9 @@ EXECUTION_REGISTRY = {
         device="gpu",
         environment="lattice",
         adapter="tabbench_bio.models.lattice:LatticeModel",
+    ),
+    "FIREPFN": ExecutionSpec(
+        device="gpu", environment="firepfn", estimator="tabbench_bio.models.firepfn:create_model"
     ),
     "REALTABPFN-V2": ExecutionSpec(device="gpu"),
     "REALTABPFN-V2.5": ExecutionSpec(device="gpu"),

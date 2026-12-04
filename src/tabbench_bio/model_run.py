@@ -149,10 +149,12 @@ def run_model(args) -> None:
         [
             python,
             "-c",
-            "import sys; from tabbench_bio.model import _resolve_hyperparameters; "
-            "hp={} if sys.argv[1]=='AUTOGLUON' else "
-            "_resolve_hyperparameters([sys.argv[1]],int(sys.argv[2])); "
-            "assert all(not isinstance(k,str) for k in hp), 'Unknown AutoGluon model'",
+            "import sys; from tabbench_bio.models.estimator import estimator_factory; "
+            "key=sys.argv[1];\n"
+            "if estimator_factory(key) is None and key != 'AUTOGLUON':\n"
+            "    from tabbench_bio.model import _resolve_hyperparameters\n"
+            "    hp = _resolve_hyperparameters([key], int(sys.argv[2]))\n"
+            "    assert all(not isinstance(k, str) for k in hp), 'Unknown AutoGluon model'",
             entry["base_model"] if "base_model" in entry else key,
             str(int(device == "gpu")),
         ],
