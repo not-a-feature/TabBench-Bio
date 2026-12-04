@@ -53,28 +53,6 @@
     "description": "Microarray measurements record gene expression in human breast tissue samples from a study of breast cancer subtypes. The benchmark uses the GPL8864 subset to predict the intrinsic subtype recorded for each sample."
   },
   {
-    "bio_id": "kaggle-drsaeedmohsen-eeghumanemotiondataset2021",
-    "display_name": "EEG Emotion",
-    "source": "kaggle",
-    "fetch_id": "drsaeedmohsen/eeghumanemotiondataset2021",
-    "data_type": "EEG",
-    "target": "label",
-    "problem_type": "multiclass",
-    "enabled": false,
-    "notes": "Disabled pending subject/session identifiers. The source combines repeated EEG windows from two people; row-wise cross-validation is not an independent-subject evaluation."
-  },
-  {
-    "bio_id": "TCGA-TCGA-BRCA_Methylation-Beta-Value",
-    "display_name": "TCGA Breast (BRCA, Methylation)",
-    "source": "tcga",
-    "fetch_id": "TCGA-BRCA/Methylation-Beta-Value",
-    "data_type": "Methylation",
-    "target": "sample_type",
-    "problem_type": "binary",
-    "enabled": false,
-    "notes": "STUB: Methylation data category not yet supported by the TCGA loader (only Gene-Expression-Quantification)."
-  },
-  {
     "bio_id": "TCGA-TCGA-HNSC_Gene-Expression-Quantification",
     "display_name": "TCGA Head & Neck (HNSC, RNA-seq)",
     "source": "tcga",
@@ -100,61 +78,6 @@
     "license": "NIH Genomic Data Sharing Policy (GDC open-access)",
     "notes": "491 primary-tumor RNA profiles from 491 patients. The classes are G1, G2, and G3. Recorded grade varies by HPV status and anatomical subsite.",
     "description": "Primary tumor RNA sequencing from The Cancer Genome Atlas head and neck squamous cell carcinoma project is used to predict the historical histologic grade recorded in the primary diagnosis."
-  },
-  {
-    "bio_id": "TCGA-TCGA-LUAD_Gene-Expression-Quantification",
-    "display_name": "TCGA Lung (LUAD, RNA-seq)",
-    "source": "tcga",
-    "fetch_id": "TCGA-LUAD/Gene-Expression-Quantification",
-    "data_type": "Gene Expression",
-    "target": "sample_type",
-    "problem_type": "binary",
-    "enabled": false,
-    "notes": "STUB: enable + confirm normal-sample availability."
-  },
-  {
-    "bio_id": "GEO-GSE25097",
-    "display_name": "GEO GSE25097",
-    "source": "geo",
-    "fetch_id": "GSE25097",
-    "data_type": "Gene Expression",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "notes": "STUB: curate platform + target characteristic before enabling."
-  },
-  {
-    "bio_id": "GEO-GSE15061",
-    "display_name": "GEO GSE15061",
-    "source": "geo",
-    "fetch_id": "GSE15061",
-    "data_type": "Gene Expression",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "notes": "STUB: curate platform + target characteristic before enabling."
-  },
-  {
-    "bio_id": "kaggle-samdemharter-brca-multiomics-tcga",
-    "display_name": "BRCA Multi-omics (TCGA)",
-    "source": "kaggle",
-    "fetch_id": "samdemharter/brca-multiomics-tcga",
-    "data_type": "Multi-omics",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "notes": "STUB: TCGA BRCA multiomics mirror. Curate target + confirm license."
-  },
-  {
-    "bio_id": "kaggle-uciml-human-activity-recognition-with-smartphones",
-    "display_name": "Human Activity Recognition",
-    "source": "kaggle",
-    "fetch_id": "uciml/human-activity-recognition-with-smartphones",
-    "data_type": "Misc",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "notes": "STUB / non-bio dummy (HAR accelerometer). Benchmark theme is HDLSS tabular, bio-dominant; review fit before enabling."
   },
   {
     "bio_id": "OpenML-46983",
@@ -184,20 +107,6 @@
     "description": "ARCENE combines mass spectrometry measurements of protein abundance in human serum with synthetic distractor features added for a feature selection challenge. The task is to distinguish cancer samples from normal samples using the publicly labelled data."
   },
   {
-    "bio_id": "local-GABBA_Evo2-VEP",
-    "display_name": "GABBA VEP (Evo2)",
-    "source": "local",
-    "fetch_id": "gaaba_evo2_vep.csv",
-    "data_type": "DNA Embedding",
-    "target": "y",
-    "problem_type": "binary",
-    "embedding_column": "embedding",
-    "enabled": false,
-    "redistributable": false,
-    "license": "Private",
-    "notes": "Disabled pending gene/locus group identifiers needed for leakage-safe splitting. GABBA variant-effect prediction from Evo2-7b DNA language-model embeddings; target y is GOF vs LOF."
-  },
-  {
     "bio_id": "local-BRCA_Evo2-VEP",
     "display_name": "BRCA VEP (Evo2)",
     "source": "local",
@@ -214,36 +123,6 @@
     "notes": "BRCA variant-effect prediction from Evo2-7b embeddings (layer blocks.26.mlp.l3). Per row: concat of mean-pooled reference and variant sequence embeddings (4096+4096=8192-d), stored as float32 columns embedding_0..embedding_8191 in compressed Parquet. Values preserve the original CSV's six-decimal float32 representation. Target y=func.class (FUNC/LOF/INT). 3893x8192; built by scripts/generate_brca_embeddings.py.",
     "description": "BRCA sequence variants are represented by Evo2 embeddings of their reference and altered DNA sequences, averaged over each sequence and joined together. The target assigns each variant to its recorded functional-effect class: FUNC, LOF, or INT.",
     "source_url": "https://github.com/not-a-feature/TabBench-Bio/releases/tag/v1.1.0"
-  },
-  {
-    "bio_id": "local-BRCA_DNABERT2-VEP",
-    "display_name": "BRCA VEP (DNABERT-2)",
-    "source": "local",
-    "fetch_id": "brca_dnabert2_vep.csv",
-    "data_type": "DNA Embedding",
-    "target": "y",
-    "problem_type": "multiclass",
-    "embedding_column": "embedding",
-    "group_column": "group_id",
-    "enabled": false,
-    "redistributable": false,
-    "license": "Private",
-    "notes": "Disabled: the benchmark retains only the Evo2 BRCA embedding. BRCA variant-effect prediction from DNABERT-2-117M embeddings; local generated artifact removed."
-  },
-  {
-    "bio_id": "local-BRCA_NTv2-VEP",
-    "display_name": "BRCA VEP (NT-v2)",
-    "source": "local",
-    "fetch_id": "brca_ntv2_vep.csv",
-    "data_type": "DNA Embedding",
-    "target": "y",
-    "problem_type": "multiclass",
-    "embedding_column": "embedding",
-    "group_column": "group_id",
-    "enabled": false,
-    "redistributable": false,
-    "license": "Private",
-    "notes": "Disabled: the benchmark retains only the Evo2 BRCA embedding. BRCA variant-effect prediction from Nucleotide-Transformer-v2-500m-multi-species embeddings; local generated artifact removed."
   },
   {
     "bio_id": "FusionAI-NTv2-GeneFusion",
@@ -375,30 +254,6 @@
     "description": "The variousCancers_final dataset contains normalized microarray gene expression measurements from the RSCTC 2010 challenge collection. The benchmark predicts the supplied cancer sample class, but the OpenML documentation does not name the individual classes."
   },
   {
-    "bio_id": "OpenML-1129",
-    "display_name": "AP_Uterus_Kidney",
-    "source": "openml",
-    "fetch_id": "1129",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Uterus_Kidney: OpenML dataset. binary, 2 classes. HDLSS (384x10935)."
-  },
-  {
-    "bio_id": "OpenML-1135",
-    "display_name": "AP_Colon_Prostate",
-    "source": "openml",
-    "fetch_id": "1135",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Colon_Prostate: OpenML dataset. binary, 2 classes. HDLSS (355x10935)."
-  },
-  {
     "bio_id": "OpenML-1140",
     "display_name": "AP_Ovary_Lung",
     "source": "openml",
@@ -412,78 +267,6 @@
     "description": "These microarray gene expression profiles come from human tumor samples collected by the Expression Project for Oncology and assembled in GEMLeR. The benchmark predicts whether each sample comes from ovary or lung tissue."
   },
   {
-    "bio_id": "OpenML-1131",
-    "display_name": "AP_Prostate_Uterus",
-    "source": "openml",
-    "fetch_id": "1131",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Prostate_Uterus: OpenML dataset. binary, 2 classes. HDLSS (193x10935)."
-  },
-  {
-    "bio_id": "OpenML-1132",
-    "display_name": "AP_Omentum_Lung",
-    "source": "openml",
-    "fetch_id": "1132",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Omentum_Lung: OpenML dataset. binary, 2 classes. HDLSS (203x10935)."
-  },
-  {
-    "bio_id": "OpenML-1136",
-    "display_name": "AP_Lung_Uterus",
-    "source": "openml",
-    "fetch_id": "1136",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Lung_Uterus: OpenML dataset. binary, 2 classes. HDLSS (250x10935)."
-  },
-  {
-    "bio_id": "OpenML-1126",
-    "display_name": "AP_Colon_Lung",
-    "source": "openml",
-    "fetch_id": "1126",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Colon_Lung: OpenML dataset. binary, 2 classes. HDLSS (412x10935)."
-  },
-  {
-    "bio_id": "OpenML-1124",
-    "display_name": "AP_Omentum_Uterus",
-    "source": "openml",
-    "fetch_id": "1124",
-    "data_type": "Gene Expression",
-    "target": "Tissue",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "AP_Omentum_Uterus: OpenML dataset. binary, 2 classes. HDLSS (201x10935)."
-  },
-  {
-    "bio_id": "MGYS00005383",
-    "display_name": "EMG produced TPA metagenomics assembly of the PRJNA266117 data set (Human skin bacterial metagenome and Virome Metagenome).",
-    "source": "mgnify",
-    "fetch_id": "MGYS00005383",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "host sex",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'host sex', 2 classes. HDLSS (504x12781)."
-  },
-  {
     "bio_id": "MGYS00005384",
     "display_name": "Human skin bacterial metagenome and Virome Metagenome",
     "source": "mgnify",
@@ -495,42 +278,6 @@
     "license": "Public",
     "notes": "MGnify IPR functional profile. Target metadata field 'host sex', 2 classes. HDLSS (674x17026).",
     "description": "Skin microbiome data from a study that sequenced both virus-like particles and total microbial communities. The benchmark uses MGnify InterPro functional-abundance profiles to predict the recorded sex of the human host."
-  },
-  {
-    "bio_id": "MGYS00005628",
-    "display_name": "Potential of fecal microbiota for early stage detection of colorectal cancer",
-    "source": "mgnify",
-    "fetch_id": "MGYS00005628",
-    "data_type": "Metagenomic Functional Profile",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "license": "Public",
-    "notes": "DISABLED: only auto-derivable target is technical metadata ('ENA checklist', not a biological phenotype). Needs a curated target before enabling. MGnify IPR functional profile. Target metadata field 'ENA checklist', 2 classes. HDLSS (644x13827)."
-  },
-  {
-    "bio_id": "MGYS00003468",
-    "display_name": "EMG produced TPA metagenomics assembly of the A method for identifying metagenomic species and variable genetic elements by exhaustive co-abundance binning () data set.",
-    "source": "mgnify",
-    "fetch_id": "MGYS00003468",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 2 classes. HDLSS (900x13026)."
-  },
-  {
-    "bio_id": "MGYS00003619",
-    "display_name": "EMG produced TPA metagenomics assembly of the A longitudinal analysis of the developing gut microbiome in infants from Finland, Estonia, and Russian Karelia (human gut metagenome) data set.",
-    "source": "mgnify",
-    "fetch_id": "MGYS00003619",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "multiclass",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 3 classes. HDLSS (737x13739)."
   },
   {
     "bio_id": "MGYS00005380",
@@ -598,66 +345,6 @@
     "license": "Public",
     "notes": "MGnify IPR functional profile. Target metadata field 'host sex', 2 classes. HDLSS (394x12651).",
     "description": "Gut microbiome sequencing from preterm infants, reassembled and annotated by MGnify. InterPro functional-abundance profiles summarize microbial protein functions, and the benchmark uses these profiles to predict recorded host sex."
-  },
-  {
-    "bio_id": "MGYS00005791",
-    "display_name": "EMG produced TPA metagenomics assembly of PRJNA385949 data set (Longitudinal Stool Study of patients with IBD and controls).",
-    "source": "mgnify",
-    "fetch_id": "MGYS00005791",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 2 classes. HDLSS (245x13744)."
-  },
-  {
-    "bio_id": "MGYS00005815",
-    "display_name": "EMG produced TPA metagenomics assembly of PRJEB6070 data set (Potential of fecal microbiota for early stage detection of colorectal cancer).",
-    "source": "mgnify",
-    "fetch_id": "MGYS00005815",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 2 classes. HDLSS (862x15678)."
-  },
-  {
-    "bio_id": "MGYS00000633",
-    "display_name": "Microbial composition of samples from infant gut",
-    "source": "mgnify",
-    "fetch_id": "MGYS00000633",
-    "data_type": "Metagenomic Functional Profile",
-    "target": null,
-    "problem_type": null,
-    "enabled": false,
-    "license": "Public",
-    "notes": "DISABLED: only auto-derivable target is technical metadata ('NCBI sample classification', not a biological phenotype). Needs a curated target before enabling. MGnify IPR functional profile. Target metadata field 'NCBI sample classification', 3 classes. HDLSS (3070x13908)."
-  },
-  {
-    "bio_id": "MGYS00006760",
-    "display_name": "EMG produced TPA metagenomics assembly of PRJNA769968 data set (Probiotic consumption relieved Parkinson's disease via modulating the gut microbiota and neuroactive compounds).",
-    "source": "mgnify",
-    "fetch_id": "MGYS00006760",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "binary",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 2 classes. HDLSS (198x16270)."
-  },
-  {
-    "bio_id": "MGYS00006079",
-    "display_name": "EMG produced TPA metagenomics assembly of PRJNA417359 data set (A catalogue of chicken gut metagenome and the microbial responses to antibiotic and plant-derived benzylisoquinoline alkaloids).",
-    "source": "mgnify",
-    "fetch_id": "MGYS00006079",
-    "data_type": "Metagenomic Functional Profile",
-    "target": "geographic location (country and/or sea,region)",
-    "problem_type": "multiclass",
-    "enabled": false,
-    "license": "Public",
-    "notes": "MGnify IPR functional profile. Target metadata field 'geographic location (country and/or sea,region)', 4 classes. HDLSS (440x16266)."
   },
   {
     "bio_id": "MGYS00005381",
