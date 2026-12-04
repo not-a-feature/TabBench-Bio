@@ -151,7 +151,12 @@ def test_registry_links_and_sitemaps_are_consistent(tmp_path):
         folder_index = (tmp_path / kind / "index.html").read_text(encoding="utf-8")
         assert f'href="{domain}/{kind}/"' in folder_index
         assert f"{domain}/{kind}/" in text_urls
-    for blog_path in ("blog/", "blog/why-tabbench-bio/", "blog/model-timeline/"):
+    for blog_path in (
+        "blog/",
+        "blog/why-tabbench-bio/",
+        "blog/model-timeline/",
+        "blog/benchmark-compute/",
+    ):
         assert f"{domain}/{blog_path}" in text_urls
 
     class Links(HTMLParser):
@@ -195,7 +200,7 @@ def test_web_templates_header_navigation_and_blog():
         *sorted(web_root.glob("*.html")),
         *sorted(web_root.glob("blog/**/*.html")),
     ]
-    assert len(templates) == 12
+    assert len(templates) == 13
     for template in templates:
         html = template.read_text(encoding="utf-8")
         nav_match = re.search(r'<nav aria-label="Primary navigation">(.*?)</nav>', html, re.S)
