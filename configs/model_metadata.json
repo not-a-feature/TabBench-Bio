@@ -1,5 +1,17 @@
 [
   {
+    "key": "FIREPFN",
+    "display": "FirePFN",
+    "category": "Tabular Foundation",
+    "max_features": null,
+    "supported_tasks": ["classification"],
+    "max_classes": null,
+    "hidden": false,
+    "training_data_overlap": false,
+    "source_url": "https://huggingface.co/LUHAI/FirePFN",
+    "description": "FirePFN uses its released classification checkpoint and the upstream two-member ensemble. It selects up to 200 input columns by training-only ANOVA."
+  },
+  {
     "key": "TABOMICS",
     "display": "TabOmics",
     "category": "Tabular Foundation",

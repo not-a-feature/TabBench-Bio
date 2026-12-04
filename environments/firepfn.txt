@@ -1,0 +1,6 @@
+# Linux CUDA 12, Python 3.13. FirePFN and the Mamba wheel share PyTorch's ABI.
+-r ../requirements-autogluon-fork.txt
+-e .[bio,autogluon]
+torch==2.10.0
+FirePFN @ git+https://github.com/LUH-AI/FirePFN.git@6bf8ec7d52ad22901f456a41e9c6a51f6f2d13ff
+mamba-ssm @ https://github.com/state-spaces/mamba/releases/download/v2.3.2.post1/mamba_ssm-2.3.2.post1%2Bcu12torch2.10cxx11abiTRUE-cp313-cp313-linux_x86_64.whl
