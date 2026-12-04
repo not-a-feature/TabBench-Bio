@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description"
+    content="What it takes to run TabBench-Bio from scratch, how the compute total grew to 11,454 worker-hours, and how trimming superseded and slow models brings it down.">
+  <meta name="theme-color" content="#f4f5f1">
+  <link rel="canonical" href="https://tabbench-bio.eu/blog/benchmark-compute/">
+  <link rel="alternate" type="text/plain" href="https://tabbench-bio.eu/llms.txt"
+    title="TabBench-Bio guide for AI agents">
+  <title>What It Takes to Run TabBench-Bio · TabBench-Bio</title>
+  <link rel="icon" href="/assets/favicon.svg?v=20260821-4" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/AtkinsonHyperlegibleNext-Regular.woff2" as="font" type="font/woff2"
+    crossorigin>
+  <link rel="preload" href="/assets/fonts/AtkinsonHyperlegibleNext-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.min.css?v=20261129-mobile-menu-3">
+</head>
+
+<body data-page="blog">
+  <header class="site-header">
+    <a class="wordmark" href="/index.html" aria-label="TabBench-Bio home"><span class="wordmark-mark"
+        aria-hidden="true"></span><span>TabBench-<strong>Bio</strong></span></a>
+    <button id="mobile-menu-toggle" class="mobile-menu-toggle" type="button" aria-label="Navigation menu"
+      aria-expanded="false" aria-controls="header-menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="mobile-menu-open-icon" d="M4 6h16M4 12h16M4 18h16"></path>
+        <path class="mobile-menu-close-icon" d="m6 6 12 12M18 6 6 18"></path>
+      </svg>
+    </button>
+    <div id="header-menu" class="header-menu">
+      <nav aria-label="Primary navigation"><a href="/datasets/">Datasets</a><a href="/models/">Models</a><a
+          href="/artifacts.html">Artifacts</a><a href="/changelog.html">Changelog</a><a href="/blog/"
+          aria-current="page">Blog</a></nav>
+      <div class="header-actions">
+        <a id="nav-github" class="header-icon-button" href="https://github.com/not-a-feature/TabBench-Bio"
+          target="_blank" rel="noreferrer" aria-label="TabBench-Bio on GitHub" title="GitHub repository"><svg
+            viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"></path>
+          </svg></a>
+        <button id="theme-toggle" class="theme-button" type="button" aria-label="Switch to dark theme" aria-pressed="false"
+          title="Switch to dark theme"><span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span><span
+            class="theme-icon theme-icon-moon" aria-hidden="true"><svg viewBox="0 0 24 24" role="img">
+              <path d="M20.7 15.1A8.5 8.5 0 0 1 8.9 3.3 8.5 8.5 0 1 0 20.7 15.1Z"></path>
+            </svg></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="page-hero blog-post-hero shell">
+      <a class="blog-back" href="/blog/">&larr; All blog posts</a>
+      <div class="section-heading">
+        <div>
+          <h1>What It Takes to Run TabBench-Bio</h1>
+          <div class="blog-meta">
+            <time datetime="2026-12-04">4 December 2026</time>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-muted">
+      <article class="shell blog-article">
+        <p>Running a broad benchmark requires one thing: GPU time. Running TabBench-Bio from scratch today takes about <strong>11,454 worker-hours</strong> across 41 model configurations and 46 datasets, roughly 1.3 years on a single worker, or about 10 days across 48 parallel workers. Because every model is evaluated across 46 datasets, 28 feature-by-sample cells, and five folds (up to 6,440 runs per model), runtime adds up quickly. Back at the paper snapshot, with 21 models and 43 datasets, the same full run took roughly 5,000 hours. Most of that growth came from adding models rather than datasets: on October 1 alone, seven added configurations tacked on 3,487 hours, while the three datasets added later that month only added 190 hours. Fortunately, more modern models tend to be faster, so recent additions have barely moved the total. <a href="/blog/model-timeline/">Model timeline</a> · <a href="/changelog.html">Benchmark changelog</a></p>
+
+        <figure class="blog-figure">
+          <div class="timeline-scroll">
+            <img class="timeline-svg" src="/blog/benchmark-compute/rerun-compute.svg" width="648" height="313"
+              alt="Estimated hours for one full run rise from 4,948 in September to 11,454 on December 4, then drop to 7,682 hours on December 6 under a smaller roster.">
+          </div>
+          <figcaption>Total time required to run TabBench-Bio from scratch. Each point estimates one full run of the model roster and datasets at that milestone. Orange markers show dataset changes; purple markers show model changes.</figcaption>
+        </figure>
+
+        <h2>What a smaller evaluation roster saves</h2>
+        <p>To keep future runs manageable, we are removing models that have a newer variant published as well as models that are simply very slow. Dropping those 11 configurations brings a full run down to <strong>7,682 worker-hours</strong> across 30 configurations and the same 46 datasets, saving about 3,773 hours, or a third of the total. TabFM and MITRA alone account for about 2,297 hours of that reduction.</p>
+        <p>Configurations being retired from future runs:</p>
+        <ul>
+          <li>Causilo (replaced by Causilo 1.5)</li>
+          <li>CatBoost (CAT)</li>
+          <li>LightGBM (GBM)</li>
+          <li>MITRA</li>
+          <li>RealTabPFN-v2 (replaced by TabPFN-v3.5)</li>
+          <li>TabDPT</li>
+          <li>TabFM</li>
+          <li>TabICL v2</li>
+          <li>TabOmics (only one variant kept)</li>
+          <li>TabPFN-v3 (replaced by TabPFN-v3.5)</li>
+          <li>TabPFN-Wide (only one variant kept)</li>
+        </ul>
+
+        <nav class="blog-post-nav" aria-label="Blog navigation">
+          <a href="/blog/model-timeline/">&larr; Previous post · How TabBench-Bio Evolved</a>
+          <a href="/blog/">All posts &rarr;</a>
+        </nav>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <div class="shell footer-inner">
+      <div class="footer-identity"><a class="university-logo" href="https://uni-tuebingen.de/" target="_blank"
+          rel="noreferrer" aria-label="University of Tübingen"><img src="/assets/university-of-tuebingen.svg"
+            alt="University of Tübingen" loading="lazy" decoding="async"></a>
+        <div class="footer-copy"><strong>TabBench-Bio</strong><a
+            href="https://uni-tuebingen.de/fakultaeten/mathematisch-naturwissenschaftliche-fakultaet/fachbereiche/informatik/lehrstuehle/methods-in-medical-informatics/"
+            target="_blank" rel="noreferrer">Methods in Medical Informatics, University of Tübingen <span
+              aria-hidden="true">↗</span></a><span>Maintained by Jules Kreuer</span></div>
+      </div>
+      <div class="footer-links"><a href="/citation.html">Citation</a><a href="/imprint.html">Imprint &amp; Privacy</a></div>
+    </div>
+  </footer>
+  <div id="load-error" class="load-error" hidden></div>
+  <script src="/js/analytics.js?v=20260908-optout"></script>
+  <script src="/js/app.js?v=20261129-mobile-menu-2"></script>
+</body>
+
+</html>
