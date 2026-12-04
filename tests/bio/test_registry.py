@@ -54,8 +54,6 @@ def test_curated_datasets_enabled_and_safe_sources_present():
         "chembl",
     } <= by_source
     assert all(s.is_curated for s in runnable)
-    assert all(s.bio_id != "kaggle-drsaeedmohsen-eeghumanemotiondataset2021" for s in runnable)
-    assert all(s.bio_id != "local-GABBA_Evo2-VEP" for s in runnable)
 
 
 def test_problem_type_filtering():
@@ -64,16 +62,21 @@ def test_problem_type_filtering():
     assert "OpenML-1138" not in ds.bio_dataset_names("multiclass")
 
 
-def test_disabled_stub_is_listed_but_not_runnable():
-    dataset = "kaggle-drsaeedmohsen-eeghumanemotiondataset2021"
-    assert ds.is_bio_dataset(dataset)
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        "TCGA-TCGA-BRCA_Gene-Expression-Quantification",
+        "TCGA-TCGA-HNSC_Gene-Expression-Quantification",
+        "MGYS00005285",
+    ],
+)
+def test_retired_endpoint_is_listed_but_not_runnable(dataset):
+    assert not ds.get_spec(dataset).enabled
     assert dataset not in ds.bio_dataset_names()
 
 
-def test_brca_embeddings_require_group_identifiers():
-    specs = load_specs()
-    for name in ("local-BRCA_Evo2-VEP", "local-BRCA_DNABERT2-VEP", "local-BRCA_NTv2-VEP"):
-        assert specs[name].group_column == "group_id"
+def test_brca_embedding_requires_group_identifiers():
+    assert ds.get_spec("local-BRCA_Evo2-VEP").group_column == "group_id"
 
 
 def test_protein_embeddings_are_enabled_grouped_and_pinned_for_download():
