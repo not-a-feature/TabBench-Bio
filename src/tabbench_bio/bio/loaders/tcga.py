@@ -10,8 +10,8 @@ one column per gene. The curated target is sample type collapsed to **tumor vs n
 (binary): ``Solid Tissue Normal`` (and other ``* Normal`` types) -> ``"Normal"``,
 everything else (Primary Tumor, Metastatic, ...) -> ``"Tumor"``.
 
-The full parsed matrix is disk-cached (``<cache_dir>/<bio_id>.pkl``) so rebuilds skip
-the multi-GB GDC download.
+Clinical endpoints use frozen file, patient and label records. They can reuse the
+legacy full parsed matrix (``<cache_dir>/<bio_id>.pkl``).
 
 The default ``requests`` dependency is imported lazily inside :meth:`fetch`.
 Provenance: GDC open-access (NIH Genomic Data Sharing Policy); acknowledge TCGA / GDC.
@@ -24,12 +24,14 @@ import io
 import json
 import tarfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from tabbench_bio.bio.cache import default_bio_cache_dir
+from tabbench_bio.bio.clinical_endpoints import clinical_endpoint
 from tabbench_bio.bio.fingerprint import LOADER_CACHE_VERSION
 from tabbench_bio.bio.loaders.base import BioRawDataset
 from tabbench_bio.io_utils import atomic_to_pickle
@@ -126,33 +128,28 @@ class TcgaLoader:
                 f"{spec.bio_id}: unsupported TCGA data category {category!r}. Supported: {sorted(_CATEGORY_CONFIG)}.",
             )
 
-        cached = self._load_cache(spec) if self.max_samples is None else None
-        if cached is not None:
-            X, sample_type_by_fid, patient_by_fid = cached
-            print(f"[tcga] {spec.bio_id}: loaded cached matrix X={X.shape} (skip GDC download).")
+        endpoint = clinical_endpoint(spec, self.cache_dir.parent)
+        target_metadata = {}
+        if endpoint is None:
+            X, sample_type_by_fid, patient_by_fid = self._sample_type_matrix(spec, project, cfg)
+            labels = [sample_type_to_binary(sample_type_by_fid[fid]) for fid in X.index]
         else:
-            import requests
-
-            session = requests.Session()
-            sample_type_by_fid, patient_by_fid = self._query_files(
-                session, project=project, cfg=cfg
-            )
-            if not sample_type_by_fid:
-                raise ValueError(
-                    f"{spec.bio_id}: GDC returned no open-access files for {project}/{category}."
-                )
-            if self.max_samples is not None:
-                sample_type_by_fid = dict(list(sample_type_by_fid.items())[: self.max_samples])
-                patient_by_fid = {fid: patient_by_fid[fid] for fid in sample_type_by_fid}
-            X = self._download_matrix(session, file_ids=list(sample_type_by_fid), cfg=cfg)
-            if self.max_samples is None:
-                self._save_cache(spec, X, sample_type_by_fid, patient_by_fid)
-
-        y = pd.Series(
-            {fid: sample_type_to_binary(sample_type_by_fid[fid]) for fid in X.index},
-            name=spec.target or "sample_type",
+            rows = endpoint["rows"][: self.max_samples]
+            X = self._clinical_matrix(spec, endpoint["legacy_bio_id"], rows, cfg)
+            sample_type_by_fid = dict.fromkeys(X.index, "Primary Tumor")
+            patient_by_fid = {row["profile"]: row["patient"] for row in rows}
+            labels = [row["label"] for row in rows]
+            target_metadata = {
+                "clinical_release_sha256": spec.download_sha256,
+                "clinical_sources": endpoint["sources"],
+                "plate": [row["plate"] for row in rows],
+                "tissue_source_site": [row["tissue_source_site"] for row in rows],
+                "primary_site": [row["primary_site"] for row in rows],
+            }
+        y = pd.Series(labels, index=X.index, name=spec.target or "sample_type")
+        groups = pd.Series(
+            [patient_by_fid[fid] for fid in X.index], index=X.index, name="patient_id"
         )
-        groups = pd.Series({fid: patient_by_fid[fid] for fid in X.index}, name="patient_id")
 
         problem_type = spec.problem_type or ("binary" if y.nunique() <= 2 else "multiclass")
         return BioRawDataset(
@@ -171,9 +168,56 @@ class TcgaLoader:
                 "n_genes": int(X.shape[1]),
                 "sample_type_counts": pd.Series(sample_type_by_fid).value_counts().to_dict(),
                 "n_patients": int(groups.nunique()),
+                **target_metadata,
             },
             groups=groups,
         )
+
+    def _sample_type_matrix(
+        self, spec: BioDatasetSpec, project: str, cfg: dict
+    ) -> tuple[pd.DataFrame, dict[str, str], dict[str, str]]:
+        cached = self._load_cache(spec) if self.max_samples is None else None
+        if cached is not None:
+            print(f"[tcga] {spec.bio_id}: loaded cached matrix X={cached[0].shape}.")
+            return cached
+
+        import requests
+
+        with requests.Session() as session:
+            sample_type_by_fid, patient_by_fid = self._query_files(
+                session, project=project, cfg=cfg
+            )
+            if not sample_type_by_fid:
+                raise ValueError(
+                    f"{spec.bio_id}: GDC returned no open-access files for {spec.fetch_id}."
+                )
+            if self.max_samples is not None:
+                sample_type_by_fid = dict(list(sample_type_by_fid.items())[: self.max_samples])
+                patient_by_fid = {fid: patient_by_fid[fid] for fid in sample_type_by_fid}
+            X = self._download_matrix(session, file_ids=list(sample_type_by_fid), cfg=cfg)
+        if self.max_samples is None:
+            self._save_cache(spec, X, sample_type_by_fid, patient_by_fid)
+        return X, sample_type_by_fid, patient_by_fid
+
+    def _clinical_matrix(
+        self, spec: BioDatasetSpec, legacy_bio_id: str, rows: list[dict], cfg: dict
+    ) -> pd.DataFrame:
+        file_ids = [row["profile"] for row in rows]
+        cached = self._load_cache(replace(spec, bio_id=legacy_bio_id))
+        if cached is not None and set(file_ids).issubset(cached[0].index):
+            X, sample_types, patients = cached
+            assert X.index.is_unique and all(
+                sample_types[row["profile"]] == "Primary Tumor"
+                and patients[row["profile"]] == row["patient"]
+                for row in rows
+            ), f"{spec.bio_id}: cached source identities disagree with the clinical endpoint"
+            return X.loc[file_ids]
+
+        import requests
+
+        with requests.Session() as session:
+            X = self._download_matrix(session, file_ids=file_ids, cfg=cfg)
+        return X.loc[file_ids]
 
     def _post_with_retries(
         self, session: requests.Session, url: str, **kwargs

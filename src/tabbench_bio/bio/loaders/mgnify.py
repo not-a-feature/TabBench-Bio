@@ -9,6 +9,8 @@ The label is the sample-metadata field named by ``spec.target`` (curated); when
 junk) that splits samples into 2..``MAX_CLASSES`` groups of at least ``MIN_CLASS`` samples
 each. Classes smaller than ``MIN_CLASS`` are dropped before labelling.
 
+The T2D endpoint uses frozen clinical labels and one assembly per sample.
+
 The IPR table maps to sample metadata through two id systems: table columns are
 run/assembly accessions, resolved to sample accessions via the study's analyses.
 
@@ -27,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from tabbench_bio.bio.cache import default_bio_cache_dir
+from tabbench_bio.bio.clinical_endpoints import clinical_endpoint
 from tabbench_bio.bio.loaders.base import BioRawDataset
 
 if TYPE_CHECKING:
@@ -182,9 +185,70 @@ class MgnifyLoader:
         session = self._session()
         accession = spec.fetch_id
 
+        endpoint = clinical_endpoint(spec, self.cache_dir.parent)
         table = self._ipr_table(session, accession)
-        sample_of = self._sample_of(session, accession)
-        meta_of = self._metadata_of(session, accession)
+        target_metadata = {}
+        if endpoint is None:
+            sample_of = self._sample_of(session, accession)
+            field, labels = self._metadata_labels(session, spec, table, sample_of)
+            rows = list(labels)
+            samples = [sample_of[row] for row in rows]
+            X = np.log1p(table.loc[rows]).reset_index(drop=True)
+            y = pd.Series(list(labels.values()), name="target")
+        else:
+            cohort = endpoint["rows"]
+            field = endpoint["target"]
+            rows = [row["profile"] for row in cohort]
+            samples = [row["sample"] for row in cohort]
+            assert table.index.is_unique and len(samples) == len(set(samples)), (
+                f"{spec.bio_id}: expected one unique assembly per sample"
+            )
+            counts = table.loc[rows]
+            totals = counts.sum(axis=1, skipna=False)
+            assert np.isfinite(totals).all() and totals.gt(0).all(), (
+                f"{spec.bio_id}: invalid IPR abundance totals"
+            )
+            X = np.log1p(counts.div(totals, axis=0) * 1_000_000).reset_index(drop=True)
+            y = pd.Series([row["label"] for row in cohort], name=field)
+            target_metadata = {
+                "clinical_release_sha256": spec.download_sha256,
+                "clinical_sources": endpoint["sources"],
+                "abundance_transform": "log1p(counts per million InterPro assignments)",
+                "study_stage": [row["stage"] for row in cohort],
+            }
+        grouping = json.loads(GROUP_MAP_PATH.read_text())[accession]
+        groups = biological_groups(X, samples, grouping["sample_groups"])
+        n_classes = y.nunique()
+
+        return BioRawDataset(
+            bio_id=spec.bio_id,
+            X=X,
+            y=y,
+            problem_type=spec.problem_type or ("binary" if n_classes == 2 else "multiclass"),
+            license=spec.license or "public-domain (MGnify / EMBL-EBI)",
+            source_url=f"https://www.ebi.ac.uk/metagenomics/studies/{accession}",
+            citation=f"MGnify study {accession} (EMBL-EBI MGnify metagenomics resource)",
+            metadata={
+                "mgnify_accession": accession,
+                "target_field": field,
+                "n_classes": n_classes,
+                "n_features": int(X.shape[1]),
+                "grouping_version": GROUPING_VERSION,
+                "grouping_sha256": grouping_digest(),
+                "grouping_rule": grouping["rule"],
+                "grouping_sources": grouping["sources"],
+                "sample_accessions": samples,
+                "profile_accessions": rows,
+                "n_biological_groups": int(groups.nunique()),
+                **target_metadata,
+            },
+            groups=groups,
+        )
+
+    def _metadata_labels(
+        self, session, spec: BioDatasetSpec, table: pd.DataFrame, sample_of: dict[str, str]
+    ) -> tuple[str, dict[str, str]]:
+        meta_of = self._metadata_of(session, spec.fetch_id)
         all_fields = sorted({f for fields in meta_of.values() for f in fields})
 
         if spec.target is not None:
@@ -202,34 +266,4 @@ class MgnifyLoader:
                 f"classes of >={MIN_CLASS}; fields: {all_fields}"
             )
 
-        labels = {row: v for row, v in labels.items() if v in big}
-        rows = list(labels)
-        X = np.log1p(table.loc[rows]).reset_index(drop=True)
-        y = pd.Series([labels[r] for r in rows], name="target")
-        grouping = json.loads(GROUP_MAP_PATH.read_text())[accession]
-        samples = [sample_of[row] for row in rows]
-        groups = biological_groups(X, samples, grouping["sample_groups"])
-
-        return BioRawDataset(
-            bio_id=spec.bio_id,
-            X=X,
-            y=y,
-            problem_type=spec.problem_type or ("binary" if len(big) == 2 else "multiclass"),
-            license=spec.license or "public-domain (MGnify / EMBL-EBI)",
-            source_url=f"https://www.ebi.ac.uk/metagenomics/studies/{accession}",
-            citation=f"MGnify study {accession} (EMBL-EBI MGnify metagenomics resource)",
-            metadata={
-                "mgnify_accession": accession,
-                "target_field": field,
-                "n_classes": len(big),
-                "n_features": int(X.shape[1]),
-                "grouping_version": GROUPING_VERSION,
-                "grouping_sha256": grouping_digest(),
-                "grouping_rule": grouping["rule"],
-                "grouping_sources": grouping["sources"],
-                "sample_accessions": samples,
-                "profile_accessions": rows,
-                "n_biological_groups": int(groups.nunique()),
-            },
-            groups=groups,
-        )
+        return field, {row: v for row, v in labels.items() if v in big}
