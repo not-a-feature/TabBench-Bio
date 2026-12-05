@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tabbench_bio import predictions
+from tabbench_bio import predictions, time_budget
 from tabbench_bio.dataset import TaskType
 from tabbench_bio.models import baselines, tuned
 from tabbench_bio.models.estimator import EstimatorModel
@@ -129,7 +129,7 @@ def test_mlp_selection_refit_on_cpu(classes):
 def test_budget_truncation_and_inner_only_imputation(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(tuned, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr("tabbench_bio.time_budget.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(time_budget, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     original_fit = EstimatorModel.fit
     captured = []
 

@@ -1,7 +1,9 @@
 import signal
+from types import SimpleNamespace
 
 import pytest
 
+from tabbench_bio import time_budget
 from tabbench_bio.time_budget import UnitTimeoutError, _time_budget
 
 pytestmark = pytest.mark.skipif(
@@ -35,7 +37,7 @@ def test_time_budget_rejects_success_after_backend_catches_alarm():
 
 def test_time_budget_rejects_success_after_unobserved_deadline(monkeypatch):
     tick = iter((0.0, 61.0))
-    monkeypatch.setattr("tabbench_bio.time_budget.time.monotonic", lambda: next(tick))
+    monkeypatch.setattr(time_budget, "time", SimpleNamespace(monotonic=lambda: next(tick)))
     with pytest.raises(UnitTimeoutError, match="exceeded the 60s"):
         with _time_budget(60):
             pass
