@@ -9,6 +9,8 @@
 
 set -euo pipefail
 
+export PATH="$HOME/.local/bin:$PATH"
+
 REPO_ROOT="${REPO_ROOT:-$(pwd)}"
 RUN_ROOT="${RUN_ROOT:?Set RUN_ROOT to a fresh v3.0 directory}"
 VENV_ROOT="${VENV_ROOT:-$RUN_ROOT/.venvs}"
