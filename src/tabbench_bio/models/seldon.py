@@ -5,7 +5,6 @@ import sdm.processing as sp
 from neuralk_oss import SeldonClassifier, SeldonRecipe, SeldonRegressor
 
 from tabbench_bio.models._tfm import torch_device
-from tabbench_bio.models.seldon_cache import BoundedSeldonICL
 
 CHECKPOINT_REVISIONS = {
     "seldon": "54479903c8863a22789a9bc7a71dea7bb43dcb06",
@@ -34,6 +33,9 @@ class _SeldonEstimator:
         options = {
             "device": self.fit_device,
             "max_context_size": max(200_000, len(X)),
+            "query_chunk_size": 16,
+            "estimator_batch_size": 1,
+            "max_cache_gb": 8.0,
         }
         if self.regression:
             self.model = SeldonRegressor.from_pretrained(
@@ -51,11 +53,6 @@ class _SeldonEstimator:
             )
         recipe = self.model.estimator.recipe
         self.model.estimator.recipe = _FullFeatureRecipe(**vars(recipe))
-        original = self.model.estimator
-        self.model.estimator = BoundedSeldonICL(
-            original.model, original.recipe, query_chunk_size=16
-        ).to(self.model.device)
-        self.model.estimator_batch_size = 1
         self.model.fit(X, y)
         if not self.regression:
             self.classes_ = np.asarray(self.model.classes_)

@@ -287,7 +287,7 @@
       "classification",
       "regression"
     ],
-    "max_classes": 10,
+    "max_classes": null,
     "hidden": false,
     "training_data_overlap": false,
     "source_url": "https://github.com/BoevaLab/GeneICL",

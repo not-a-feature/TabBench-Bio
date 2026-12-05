@@ -90,7 +90,7 @@ def test_v35_checkpoint_survives_sklearn_cloning(task):
     from tabpfn.constants import ModelVersion
 
     if "V3_5" not in ModelVersion.__members__:
-        pytest.skip("Requires the tabpfn35 extra (TabPFN 9.0.0)")
+        pytest.skip("Requires the tabpfn35 extra (TabPFN 10.3.0)")
     model = clone(_estimator(task, "cpu", None))
     assert Path(model.model_path).name == "tabpfn-v3.5-20260909.safetensors"
     assert model.n_estimators == 8

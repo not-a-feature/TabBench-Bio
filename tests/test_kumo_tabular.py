@@ -14,16 +14,12 @@ from sdm.models.kumo.tabular.model import MODEL_KWARGS
 from tabbench_bio.dataset import TaskType
 from tabbench_bio.models import kumo_tabular
 from tabbench_bio.models.estimator import EstimatorModel, estimator_factory
-from tabbench_bio.models.kumo_tabular import (
-    CHECKPOINT_REVISION,
-    create_kumo_large,
-    create_kumo_medium,
-)
+from tabbench_bio.models.kumo_tabular import CHECKPOINT_REVISION, create_kumo_large
 
 
-@pytest.fixture(params=[("medium", create_kumo_medium), ("large", create_kumo_large)])
-def local_weights(tmp_path, monkeypatch, request):
-    size, factory = request.param
+@pytest.fixture
+def local_weights(tmp_path, monkeypatch):
+    size, factory = "large", create_kumo_large
     config = {
         **MODEL_KWARGS[size],
         "cell_channels": 8,
@@ -68,8 +64,7 @@ def test_fit_predict_and_unseen_categories(local_weights, task_type, classes):
     model = EstimatorModel(local_weights, task_type, num_cpus=1, device="cpu")
     model.fit(train)
     assert model.estimator.model._cache is None
-    assert len(model.estimator._contexts) == 8
-    assert all(context.x.device.type == "cpu" for context in model.estimator._contexts)
+    assert model.estimator._x_context.device.type == "cpu"
     if classes:
         prediction = model.predict_proba(X.iloc[24:])
         assert prediction.shape == (4, classes)
@@ -107,17 +102,17 @@ def test_more_than_500_features_reach_the_network(local_weights, monkeypatch):
 def test_explicit_gpu_never_falls_back_to_cpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="CUDA is unavailable"):
-        create_kumo_medium(
+        create_kumo_large(
             "classification", num_cpus=1, device="cuda", random_state=0, params={}, time_limit=None
         )
 
 
-@pytest.mark.parametrize(
-    "key,factory",
-    [("KUMO-TABULAR-MEDIUM", create_kumo_medium), ("KUMO-TABULAR-LARGE", create_kumo_large)],
-)
-def test_registry_and_foundation_model_category(key, factory):
+def test_registry_and_foundation_model_category():
     from tabbench_bio import dashboard, site
 
-    assert estimator_factory(key) is factory
-    assert dashboard.MODEL_CATEGORY[key] == site.MODEL_CATEGORY[key] == "Tabular Foundation"
+    assert estimator_factory("KUMO-TABULAR-LARGE") is create_kumo_large
+    assert (
+        dashboard.MODEL_CATEGORY["KUMO-TABULAR-LARGE"]
+        == site.MODEL_CATEGORY["KUMO-TABULAR-LARGE"]
+        == "Tabular Foundation"
+    )

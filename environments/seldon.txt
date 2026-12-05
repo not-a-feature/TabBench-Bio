@@ -1,4 +1,4 @@
 # Seldon and Seldon-Mini share the released inference backend.
 -e .[bio]
-neuralk-oss==0.3.0
+neuralk-oss==0.4.0
 torch==2.13.*

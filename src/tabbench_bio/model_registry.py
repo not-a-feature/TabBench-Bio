@@ -91,11 +91,6 @@ EXECUTION_REGISTRY = {
         environment="lightpfn",
         estimator="tabbench_bio.models.lightpfn:create_lightpfn",
     ),
-    "KUMO-TABULAR-MEDIUM": ExecutionSpec(
-        device="gpu",
-        environment="kumo",
-        estimator="tabbench_bio.models.kumo_tabular:create_kumo_medium",
-    ),
     "KUMO-TABULAR-LARGE": ExecutionSpec(
         device="gpu",
         environment="kumo",

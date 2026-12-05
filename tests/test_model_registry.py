@@ -46,7 +46,7 @@ def test_aliases_and_checkpoint_overrides():
     assert spec.estimator == "tabbench_bio.models.tabpfn_wide:create_tabpfn_wide"
 
 
-@pytest.mark.parametrize("key", ["LIMIX-2", "GENEICL", "LIGHTPFN"])
+@pytest.mark.parametrize("key", ["LIMIX-2", "LIGHTPFN"])
 def test_class_limit_is_a_design_skip(tmp_path, monkeypatch, debug_config, key):
     from unittest.mock import Mock
 

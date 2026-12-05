@@ -56,10 +56,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Separate from models: TabPFN-Wide 0.3 requires tabpfn==8.0.3.
+# Separate from models: TabPFN-Wide 0.4.1 requires tabpfn==9.0.0.
 tabpfn35 = [
     "torch==2.13.*",
-    "tabpfn==9.0.0",
+    "tabpfn==10.3.0",
     "tabpfn-extensions>=0.4.0",
     "nvidia-ml-py>=12.0",
 ]
@@ -89,9 +89,9 @@ models = [
     "torch>=2.0,<3.0",
     "xgboost>=2.0,<3.2",
     "pytabkit>=1.7.3",
-    "tabpfn>=8.0.3",
-    # TabPFN-Wide: wide-dataset TabPFN variant ("TABPFN-WIDE-5K-NE3"). v0.3 pins tabpfn==8.0.3.
-    "tabpfnwide>=0.3.0",
+    "tabpfn==9.0.0",
+    # TabPFN-Wide: wide-dataset TabPFN variant ("TABPFN-WIDE-5K-NE3"). v0.4.1 pins tabpfn==9.0.0.
+    "tabpfnwide==0.4.1",
     # ManyClassClassifier (ECOC) — lets TabPFN models handle >10-class datasets.
     "tabpfn-extensions>=0.4.0",
 ]

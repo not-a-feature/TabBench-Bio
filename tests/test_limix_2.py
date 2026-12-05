@@ -7,18 +7,18 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("torch")
-pytest.importorskip("limix")
+pytest.importorskip("ldm_limix")
+
+from ldm_limix.inference.v2_0.preprocess import (
+    CategoricalFeatureEncoder,
+    FilterValidFeatures,
+    PolynomialInteractionGenerator,
+)
 
 from tabbench_bio.dataset import TaskType
 from tabbench_bio.models import limix_2
 from tabbench_bio.models.estimator import EstimatorModel, estimator_factory
-from tabbench_bio.models.limix_2 import (
-    _Predictor,
-    _TrainOnlyEncoder,
-    _TrainOnlyFilter,
-    _TrainOnlyInteractions,
-    create_limix_2,
-)
+from tabbench_bio.models.limix_2 import _Predictor, create_limix_2
 
 
 class _Backend:
@@ -74,6 +74,7 @@ def test_adapter_contract(monkeypatch, task_type):
     assert settings["seed"] == 0
     assert settings["preprocess_num_jobs"] == 1
     assert settings["use_data_cache"] is False
+    assert settings["cache_dir"].endswith("/limix-preprocess")
     assert settings["inference_with_DDP"] is False
     assert settings["inference_config"]["adaptive_svd"]["retry_on_cuda_resource_error"] is False
 
@@ -81,7 +82,7 @@ def test_adapter_contract(monkeypatch, task_type):
 def test_filter_ignores_query_distribution():
     train = np.array([[1.0, 2.0, np.nan], [1.0, 3.0, np.nan]])
     query = np.array([[5.0, np.nan, 6.0]])
-    filtered, _ = _TrainOnlyFilter().fit_transform(
+    filtered, _ = FilterValidFeatures().fit_transform(
         np.concatenate([train, query]), [], 0, y=np.array([0, 1])
     )
     np.testing.assert_allclose(filtered, [[2.0], [3.0], [np.nan]])
@@ -91,7 +92,7 @@ def test_filter_ignores_query_distribution():
 def test_encoder_fits_training_categories_only(strategy):
     train = np.array([[0.0, 1.0], [1.0, 2.0], [0.0, 3.0], [1.0, 4.0]])
     query = np.array([[7.0, 5.0], [0.0, 6.0]])
-    encoder = _TrainOnlyEncoder(encoding_strategy=strategy)
+    encoder = CategoricalFeatureEncoder(encoding_strategy=strategy)
     values, _ = encoder.fit_transform(np.concatenate([train, query]), [0], 0, y=np.arange(4))
     transformer = encoder.transformer.transformers_[0][1]
     np.testing.assert_array_equal(transformer.categories_[0], [0.0, 1.0])
@@ -111,16 +112,15 @@ def test_rejects_more_than_ten_classes_before_download(monkeypatch):
 
 def test_interaction_scaler_ignores_query_values():
     train = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
-    step = _TrainOnlyInteractions(max_interaction_features=2)
+    step = PolynomialInteractionGenerator(max_interaction_features=2)
     step.fit_transform(np.vstack([train, [[1e6, 1e6]]]), [], 0, y=np.arange(3))
     np.testing.assert_allclose(step.feature_normalizer.mean_, train.mean(axis=0))
 
 
 def test_regression_categories_are_fitted_on_training_only():
     predictor = object.__new__(_Predictor)
-    predictor._train_rows = 3
     frame = pd.DataFrame({"cat": ["a", "b", "a", "new"], "numeric": [1.0, 2.0, 3.0, 4.0]})
-    values = predictor.convert_category2num(frame)
+    values = predictor.convert_category2num(frame, train_rows=3)
     assert np.isnan(values[-1, 0])
     np.testing.assert_allclose(values[:3, 0], [0.0, 1.0, 0.0])
 

@@ -1,4 +1,4 @@
-# Kumo Tabular Medium and Large; the PyPI package is currently a placeholder.
+# Kumo Tabular Large (structured-data-models 0.3.0 pins nvidia/Kumo-Tabular revision v1.0.1).
 -e .[bio]
-structured-data-models @ git+https://github.com/NVIDIA/structured-data-models.git@5d663369ff8ead4a78c910dbb8483d558e46627b
+structured-data-models==0.3.0
 torch==2.13.*

@@ -430,6 +430,397 @@ def test_firepfn_wraps_dataframe_classifier_and_normalizes_nullable_numerics(mon
     assert proba.shape == (2, 2)
 
 
+def test_kumo_large_uses_sdm_030_uncached_forward_and_strips_select_columns(monkeypatch):
+    seen = {}
+
+    class FakeSelectColumns:
+        pass
+
+    class FakeStep:
+        pass
+
+    class FakeSequential(tuple):
+        def __new__(cls, *steps):
+            return super().__new__(cls, steps)
+
+    class FakeRecipe:
+        def __init__(self):
+            self.features = FakeSequential(FakeStep(), FakeSelectColumns(), FakeStep())
+
+    class FakeTable:
+        def __init__(self, columns, device):
+            self.columns = columns
+            self.device = device
+
+        def to(self, device):
+            return FakeTable(self.columns, device)
+
+    class FakeTensor:
+        def __init__(self, arr):
+            self._arr = np.asarray(arr, dtype=np.float32)
+
+        def float(self):
+            return self
+
+        def mean(self, dim=-1):
+            return FakeTensor(self._arr.mean(axis=dim))
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self._arr
+
+        def __getitem__(self, item):
+            return FakeTensor(self._arr[item])
+
+    class FakeOutput:
+        def __init__(self, columns, values):
+            self.columns = {"numerical": columns}
+            self.numerical = FakeTensor(values)
+
+    class FakeSubModel:
+        def load_state_dict(self, state, assign=False):
+            seen["load_state_dict"] = (state, assign)
+
+    class FakeKumoTabular:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+            self.models = {kwargs["task"]: FakeSubModel()}
+
+        def default_recipe(self):
+            return FakeRecipe()
+
+        def __call__(self, **kwargs):
+            seen["forward"] = kwargs
+            if seen["init"]["task"] == "regression":
+                return FakeOutput(["q001", "q002"], [[10.0, 20.0], [30.0, 50.0]])
+            return FakeOutput(["1", "0"], [[0.8, 0.2], [0.1, 0.9]])
+
+    class FakeGenerator:
+        def __init__(self, device):
+            self.device = device
+
+        def manual_seed(self, seed):
+            seen["seed"] = seed
+            return self
+
+    class FakeContext:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fake_sdm = ModuleType("sdm")
+    fake_sdm.Stype = type("Stype", (), {"numerical": "numerical"})
+    fake_sdm.infer_stypes = lambda df: {"x": "numerical"}
+    fake_sdm.TableTensor = type(
+        "TableTensor",
+        (),
+        {"from_pandas": staticmethod(lambda df, **kw: FakeTable(list(df.columns), kw["device"]))},
+    )
+    fake_sdm_models = ModuleType("sdm.models")
+    fake_sdm_models.KumoTabular = FakeKumoTabular
+    fake_sdm.models = fake_sdm_models
+    fake_sp = ModuleType("sdm.processing")
+    fake_sp.Sequential = FakeSequential
+    fake_sp.SelectColumns = FakeSelectColumns
+    fake_sdm.processing = fake_sp
+
+    fake_hf = ModuleType("huggingface_hub")
+    fake_hf.hf_hub_download = lambda **kw: (seen.setdefault("download", []).append(kw), "ckpt.pt")[
+        1
+    ]
+
+    fake_torch = ModuleType("torch")
+    fake_torch.float16 = "float16"
+    fake_torch.Generator = FakeGenerator
+    fake_torch.load = lambda path, map_location=None, weights_only=None: {"w": path}
+    fake_torch.inference_mode = FakeContext
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+    fake_torch.amp = ModuleType("torch.amp")
+    fake_torch.amp.autocast = FakeContext
+
+    monkeypatch.setitem(sys.modules, "sdm", fake_sdm)
+    monkeypatch.setitem(sys.modules, "sdm.models", fake_sdm_models)
+    monkeypatch.setitem(sys.modules, "sdm.processing", fake_sp)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.kumo_tabular", raising=False)
+
+    kumo_mod = importlib.import_module("tabbench_bio.models.kumo_tabular")
+
+    clf = EstimatorModel(
+        kumo_mod.create_kumo_large,
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=11,
+    )
+    clf.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]}))
+    assert seen["init"] == {
+        "task": "classification",
+        "size": "large",
+        "pretrained": False,
+        "device": "meta",
+    }
+    assert seen["download"][-1] == {
+        "repo_id": "nvidia/Kumo-Tabular",
+        "filename": "large/classifier.pt",
+        "revision": kumo_mod.CHECKPOINT_REVISION,
+    }
+    assert clf.estimator._x_context.device == "cpu"
+    proba = clf.predict_proba(pd.DataFrame({"x": [4.0, 5.0]}, index=["q0", "q1"]))
+    assert seen["seed"] == 11
+    assert seen["forward"]["num_estimators"] == 8
+    assert seen["forward"]["estimator_batch_size"] == 1
+    assert not any(isinstance(s, FakeSelectColumns) for s in seen["forward"]["recipe"].features)
+    assert list(proba.columns) == ["a", "b"]
+    np.testing.assert_allclose(proba.to_numpy(), [[0.2, 0.8], [0.9, 0.1]])
+
+    reg = EstimatorModel(
+        kumo_mod.create_kumo_large,
+        TaskType.Regression,
+        num_cpus=2,
+        device="cpu",
+        random_state=17,
+    )
+    reg.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": [10.0, 20.0, 30.0]}))
+    pred = reg.predict(pd.DataFrame({"x": [3.0, 4.0]}, index=["r0", "r1"]))
+    np.testing.assert_allclose(pred.to_numpy(), [15.0, 40.0])
+
+
+def test_seldon_040_uses_native_cache_options(monkeypatch):
+    seen = {}
+
+    class FakeSelectColumns:
+        pass
+
+    class FakeStep:
+        pass
+
+    class FakeSeldonRecipe:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+        def features(self):
+            return [FakeStep(), FakeSelectColumns(), FakeStep()]
+
+    class FakeBackend:
+        def __init__(self, kwargs):
+            seen["options"] = kwargs
+            self.estimator = type("Est", (), {"recipe": FakeSeldonRecipe(half_shuffle=True)})()
+            self.classes_ = None
+
+        def fit(self, X, y):
+            seen["recipe"] = self.estimator.recipe
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict(self, X):
+            return np.full(len(X), 12.5)
+
+        def predict_proba(self, X):
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+    class FakeClassifier:
+        @classmethod
+        def from_config(cls, checkpoint_name, **kwargs):
+            seen["mode"] = ("clf", checkpoint_name)
+            return FakeBackend(kwargs)
+
+    class FakeRegressor:
+        @classmethod
+        def from_pretrained(cls, checkpoint_name, **kwargs):
+            seen["mode"] = ("reg", checkpoint_name)
+            return FakeBackend(kwargs)
+
+    fake_sdm = ModuleType("sdm")
+    fake_sp = ModuleType("sdm.processing")
+    fake_sp.SelectColumns = FakeSelectColumns
+    fake_sdm.processing = fake_sp
+    fake_neuralk = ModuleType("neuralk_oss")
+    fake_neuralk.SeldonClassifier = FakeClassifier
+    fake_neuralk.SeldonRegressor = FakeRegressor
+    fake_neuralk.SeldonRecipe = FakeSeldonRecipe
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+
+    monkeypatch.setitem(sys.modules, "sdm", fake_sdm)
+    monkeypatch.setitem(sys.modules, "sdm.processing", fake_sp)
+    monkeypatch.setitem(sys.modules, "neuralk_oss", fake_neuralk)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.seldon", raising=False)
+
+    seldon_mod = importlib.import_module("tabbench_bio.models.seldon")
+    clf = EstimatorModel(
+        seldon_mod.create_seldon, TaskType.Classification, num_cpus=2, device="cpu"
+    )
+    clf.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]}))
+    assert seen["mode"] == ("clf", "seldon")
+    assert seen["options"]["query_chunk_size"] == 16
+    assert seen["options"]["estimator_batch_size"] == 1
+    assert seen["options"]["max_cache_gb"] == 8.0
+    assert not any(isinstance(s, FakeSelectColumns) for s in seen["recipe"].features())
+    proba = clf.predict_proba(pd.DataFrame({"x": [4.0]}, index=["q0"]))
+    assert proba.shape == (1, 2)
+
+    reg = EstimatorModel(
+        seldon_mod.create_seldon_mini, TaskType.Regression, num_cpus=2, device="cpu"
+    )
+    reg.fit(pd.DataFrame({"x": [0.0, 1.0], "target": [10.0, 20.0]}))
+    assert seen["mode"] == ("reg", "seldon-mini")
+    assert seen["options"]["max_cache_gb"] == 8.0
+    pred = reg.predict(pd.DataFrame({"x": [2.0]}, index=["r0"]))
+    assert pred.iloc[0] == pytest.approx(12.5)
+
+
+def test_geneicl_110_selects_task_checkpoints_and_supports_many_classes(monkeypatch, tmp_path):
+    seen = {}
+    cls_ckpt = tmp_path / "C20RFbal_s0.pt"
+    reg_ckpt = tmp_path / "R20RFs20Yv_s0.pt"
+    cls_ckpt.write_bytes(b"cls")
+    reg_ckpt.write_bytes(b"reg")
+
+    class FakeGeneICL:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+            self.classes_ = None
+
+        def fit(self, X, y):
+            seen["fit_shape"] = X.shape
+            if seen["init"]["mode"] == "classification":
+                self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def predict(self, X):
+            return np.full(len(X), 7.5)
+
+    fake_geneicl = ModuleType("geneicl")
+    fake_geneicl.CKPT_CLS = cls_ckpt
+    fake_geneicl.CKPT_REG = reg_ckpt
+    fake_geneicl.GeneICL = FakeGeneICL
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+
+    monkeypatch.setitem(sys.modules, "geneicl", fake_geneicl)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.geneicl", raising=False)
+
+    geneicl_mod = importlib.import_module("tabbench_bio.models.geneicl")
+    monkeypatch.setattr(
+        geneicl_mod,
+        "sha256_file",
+        lambda p: (
+            geneicl_mod.CLS_CHECKPOINT_SHA256
+            if p == cls_ckpt
+            else geneicl_mod.REG_CHECKPOINT_SHA256
+        ),
+    )
+
+    clf = EstimatorModel(
+        geneicl_mod.create_geneicl, TaskType.Classification, num_cpus=1, device="cpu"
+    )
+    clf.fit(pd.DataFrame({"x": np.arange(24, dtype=float), "target": np.arange(24) % 12}))
+    assert seen["init"] == {
+        "mode": "classification",
+        "ckpt": cls_ckpt,
+        "device": "cpu",
+        "inference": "normal",
+    }
+    proba = clf.predict_proba(pd.DataFrame({"x": [1.0, 2.0]}, index=["q0", "q1"]))
+    assert proba.shape == (2, 12)
+
+    reg = EstimatorModel(geneicl_mod.create_geneicl, TaskType.Regression, num_cpus=1, device="cpu")
+    reg.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": [1.0, 2.0, 3.0]}))
+    assert seen["init"]["ckpt"] == reg_ckpt
+    assert reg.predict(pd.DataFrame({"x": [3.0]}, index=["r0"])).iloc[0] == pytest.approx(7.5)
+
+
+def test_limix_v200_uses_ldm_limix_and_train_only_categories(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeBasePredictor:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def predict(self, x_train, y_train, x_test, task_type):
+            self.classes = np.unique(y_train)
+            if task_type == "Regression":
+                return np.full(len(x_test), float(np.mean(y_train)))
+            return np.full((len(x_test), len(self.classes)), 1.0 / len(self.classes))
+
+    fake_ldm = ModuleType("ldm_limix")
+    fake_inf = ModuleType("ldm_limix.inference")
+    fake_v2 = ModuleType("ldm_limix.inference.v2_0")
+    fake_pred = ModuleType("ldm_limix.inference.v2_0.predictor")
+    fake_pred.LimiXPredictor = FakeBasePredictor
+    fake_hf = ModuleType("huggingface_hub")
+    fake_hf.hf_hub_download = lambda **kw: "LimiX-2.ckpt"
+    fake_hf_const = ModuleType("huggingface_hub.constants")
+    fake_hf_const.HF_HUB_CACHE = str(tmp_path)
+    fake_torch = ModuleType("torch")
+    fake_torch.device = lambda d: d
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    for name in ("cls_default_noretrieval_v2.json", "reg_default_noretrieval_v2.json"):
+        (cfg_dir / name).write_text('{"adaptive_svd": {"retry_on_cuda_resource_error": true}}')
+
+    monkeypatch.setitem(sys.modules, "ldm_limix", fake_ldm)
+    monkeypatch.setitem(sys.modules, "ldm_limix.inference", fake_inf)
+    monkeypatch.setitem(sys.modules, "ldm_limix.inference.v2_0", fake_v2)
+    monkeypatch.setitem(sys.modules, "ldm_limix.inference.v2_0.predictor", fake_pred)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.constants", fake_hf_const)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.limix_2", raising=False)
+
+    limix_mod = importlib.import_module("tabbench_bio.models.limix_2")
+    monkeypatch.setattr(
+        limix_mod, "files", lambda pkg: cfg_dir if pkg == "ldm_limix.config" else None
+    )
+
+    predictor = object.__new__(limix_mod._Predictor)
+    frame = pd.DataFrame(
+        {
+            "cat": pd.Series(["a", "b", pd.NA, "unseen"], dtype="string"),
+            "flag": pd.Series([True, False, True, pd.NA], dtype="boolean"),
+            "num": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    encoded = predictor.convert_category2num(frame, train_rows=3)
+    assert encoded.dtype == np.float64
+    assert np.isnan(encoded[2, 0]) and np.isnan(encoded[3, 0])
+    assert np.isnan(encoded[3, 1])
+
+    reg = EstimatorModel(limix_mod.create_limix_2, TaskType.Regression, num_cpus=2, device="cpu")
+    reg.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": [10.0, 20.0, 30.0]}))
+    assert seen["init"]["cache_dir"] == str(tmp_path) + "/limix-preprocess"
+    assert seen["init"]["inference_config"]["adaptive_svd"]["retry_on_cuda_resource_error"] is False
+    assert reg.predict(pd.DataFrame({"x": [3.0]}, index=["r0"])).iloc[0] == pytest.approx(20.0)
+
+
 def test_pytabkit_wrapper_handles_groups_continuous_nans_and_small_cells(monkeypatch):
     seen = {}
 

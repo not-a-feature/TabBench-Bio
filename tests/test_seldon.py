@@ -119,21 +119,20 @@ def test_both_models_resolve_together():
 @pytest.mark.parametrize(
     "factory,ckpt", [(create_seldon, "seldon"), (create_seldon_mini, "seldon-mini")]
 )
-@pytest.mark.parametrize("budget", [0, 4096, 2**30])
-def test_regression_matches_released_cache(local_weights, factory, ckpt, budget):
+@pytest.mark.parametrize("budget_gb", [0.0, 8.0])
+def test_regression_matches_released_cache(local_weights, factory, ckpt, budget_gb):
     torch.set_num_threads(1)
     X = pd.DataFrame(np.random.default_rng(12).normal(size=(32, 6))).add_prefix("f")
     X["category"] = pd.Categorical(["a", "b"] * 16)
     X.iloc[2, 0] = np.nan
     y = pd.Series(np.linspace(-3, 5, 28) + np.random.default_rng(4).normal(size=28))
-    y_scaled = (y - y.mean()) / y.std()
     reference = SeldonRegressor.from_pretrained(
         ckpt,
         revision=REGRESSION_CHECKPOINT_REVISIONS[ckpt],
         device="cpu",
         estimator_batch_size=1,
         query_chunk_size=16,
-        max_cache_gb=budget / 2**30,
+        max_cache_gb=budget_gb,
     )
     recipe = reference.estimator.recipe
     reference.estimator.recipe = _FullFeatureRecipe(**vars(recipe))
@@ -141,39 +140,11 @@ def test_regression_matches_released_cache(local_weights, factory, ckpt, budget)
     train["target"] = y
     model = EstimatorModel(factory, TaskType.Regression, num_cpus=1, device="cpu")
     model.fit(train)
-    model.estimator.model.estimator.cache_budget = budget
-    reference.fit(X.iloc[:28], y_scaled)
-    expected = reference.predict(X.iloc[28:]) * y.std() + y.mean()
+    assert model.estimator.model.estimator.max_cache_gb == 8.0
+    assert model.estimator.model.estimator.query_chunk_size == 16
+    assert model.estimator.model.estimator_batch_size == 1
+    reference.fit(X.iloc[:28], y)
+    expected = reference.predict(X.iloc[28:])
     actual = model.predict(X.iloc[28:]).to_numpy()
     assert actual.shape == (4,) and np.isfinite(actual).all()
     np.testing.assert_allclose(actual, expected, rtol=1e-6)
-    assert model.estimator.model.estimator._encoded_bytes <= budget
-
-
-@pytest.mark.parametrize("version", [1, 2])
-def test_cgroup_headroom_uses_tightest_ancestor(monkeypatch, version):
-    from pathlib import Path
-
-    from tabbench_bio.models.seldon_cache import _headroom
-
-    if version == 1:
-        records = "10:memory:/job/step\n0::/system.slice/slurmd.service"
-        root = "/sys/fs/cgroup/memory"
-        limit, usage = "memory.limit_in_bytes", "memory.usage_in_bytes"
-        unlimited = str(2**63 - 4096)
-    else:
-        records = "0::/job/step"
-        root = "/sys/fs/cgroup"
-        limit, usage = "memory.max", "memory.current"
-        unlimited = "max"
-    files = {
-        "/proc/self/cgroup": records,
-        f"{root}/job/step/{limit}": "200",
-        f"{root}/job/step/{usage}": "50",
-        f"{root}/job/{limit}": "160",
-        f"{root}/job/{usage}": "140",
-        f"{root}/{limit}": unlimited,
-    }
-    monkeypatch.setattr(Path, "read_text", lambda p: files[str(p).replace("\\", "/")])
-    monkeypatch.setattr(Path, "is_file", lambda p: str(p).replace("\\", "/") in files)
-    assert _headroom() == 20

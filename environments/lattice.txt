@@ -1,3 +1,3 @@
 -e .[bio]
-lattice @ git+https://github.com/hachure-ai/Lattice.git@29876ffdba436b4e3efb85491d232735ecbb9ffa
+hachure-lattice @ git+https://github.com/hachure-ai/Lattice.git@b6b09c470a722cbcc55ae4a535af8cbc0b315124
 torch==2.13.*

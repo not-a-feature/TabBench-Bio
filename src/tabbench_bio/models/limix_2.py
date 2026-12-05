@@ -1,4 +1,4 @@
-"""Native estimator factory for LimiX-2 with training-only preprocessing."""
+"""Native estimator factory for LimiX-2 (V2.0.0) with training-only categorical normalization."""
 
 import json
 from importlib.resources import files
@@ -7,12 +7,7 @@ import numpy as np
 import torch
 from huggingface_hub import hf_hub_download
 from huggingface_hub.constants import HF_HUB_CACHE
-from inference.v2_0.predictor import LimiXPredictor
-from inference.v2_0.preprocess import (
-    CategoricalFeatureEncoder,
-    FilterValidFeatures,
-    PolynomialInteractionGenerator,
-)
+from ldm_limix.inference.v2_0.predictor import LimiXPredictor
 from sklearn.compose import ColumnTransformer, make_column_selector
 from sklearn.preprocessing import OrdinalEncoder
 
@@ -22,52 +17,8 @@ from tabbench_bio.models.baselines import normalize_categoricals
 CHECKPOINT_REVISION = "de07b679e74a41b50b9de18251a8fa245e537440"
 
 
-class _TrainOnlyFilter(FilterValidFeatures):
-    def fit(self, x, categorical_features, seed, y, **kwargs):
-        train = x[: len(y)]
-        self.valid_features = (~np.all(train == train[:1], axis=0)) & (~np.isnan(train).all(axis=0))
-        self.invalid_indices = ~self.valid_features
-        assert self.valid_features.any(), "LimiX-2: no non-constant training features."
-        self.categorical_idx = [
-            new
-            for new, old in enumerate(np.flatnonzero(self.valid_features))
-            if old in categorical_features
-        ]
-        return self.categorical_idx
-
-
-class _TrainOnlyEncoder(CategoricalFeatureEncoder):
-    def fit_transform(self, x, categorical_features, seed, *, y, **kwargs):
-        train, indices = super().fit_transform(x[: len(y)], categorical_features, seed)
-        query = x[len(y) :]
-        if self.transformer is not None:
-            query = self.transformer.transform(query)
-            if self.encoding_strategy.endswith("_shuffled"):
-                for column, permutation in self.category_mappings.items():
-                    known = ~np.isnan(query[:, column])
-                    query[known, column] = permutation[query[known, column].astype(int)]
-        return np.concatenate([train, query]), indices
-
-
-class _TrainOnlyInteractions(PolynomialInteractionGenerator):
-    def fit(self, x, categorical_features, seed, *, y, **kwargs):
-        return super().fit(x[: len(y)], categorical_features, seed)
-
-
 class _Predictor(LimiXPredictor):
-    class CacheManager(LimiXPredictor.CacheManager):
-        def __init__(self, cache_dir):
-            # Upstream creates its hard-coded directory even with use_data_cache=False.
-            super().__init__(cache_dir=HF_HUB_CACHE + "/limix-preprocess")
-
-    def predict(self, x_train, y_train, x_test, **kwargs):
-        self._train_rows = len(y_train)
-        return super().predict(x_train, y_train, x_test, **kwargs)
-
-    def get_categorical_features_indices(self, x):
-        return super().get_categorical_features_indices(x[: self._train_rows])
-
-    def convert_category2num(self, x, **kwargs):
+    def convert_category2num(self, x, dtype=np.float64, placeholder="", train_rows=None):
         normalized = normalize_categoricals(x)
         encoder = ColumnTransformer(
             [
@@ -81,24 +32,10 @@ class _Predictor(LimiXPredictor):
             ],
             remainder="passthrough",
         )
-        encoder.fit(normalized.iloc[: self._train_rows])
-        return encoder.transform(normalized).astype(np.float64)
-
-    def build_preprocess_pipeline(self):
-        super().build_preprocess_pipeline()
-        for pipeline in self.preprocess_pipelines:
-            for index, step in enumerate(pipeline):
-                if isinstance(step, FilterValidFeatures):
-                    pipeline[index] = _TrainOnlyFilter()
-                elif isinstance(step, CategoricalFeatureEncoder):
-                    pipeline[index] = _TrainOnlyEncoder(
-                        encoding_strategy=step.encoding_strategy,
-                        onehot_size_fallback=step.onehot_size_fallback,
-                    )
-                elif isinstance(step, PolynomialInteractionGenerator):
-                    pipeline[index] = _TrainOnlyInteractions(
-                        max_interaction_features=step.max_interactions,
-                    )
+        n_train = len(normalized) if train_rows is None else int(train_rows)
+        assert 1 <= n_train <= len(normalized), f"Invalid train_rows={train_rows}"
+        encoder.fit(normalized.iloc[:n_train])
+        return encoder.transform(normalized).astype(dtype)
 
 
 class _LimiX2Estimator:
@@ -120,10 +57,10 @@ class _LimiX2Estimator:
                     "LimiX-2 supports 2-10 classes; it does not merge or drop classes."
                 )
             self.classes_ = classes
-        self._train_X = X.copy()
+        self._train_X = normalize_categoricals(X.copy())
         task = "reg" if self.regression else "cls"
         config = json.loads(
-            files("config").joinpath(f"{task}_default_noretrieval_v2.json").read_text()
+            files("ldm_limix.config").joinpath(f"{task}_default_noretrieval_v2.json").read_text()
         )
         # An OOM must not silently shrink SVD or discard ensemble members.
         config["adaptive_svd"]["retry_on_cuda_resource_error"] = False
@@ -139,6 +76,7 @@ class _LimiX2Estimator:
             inference_with_DDP=False,
             gpu_ids=[0] if self.fit_device.startswith("cuda") else None,
             use_data_cache=False,
+            cache_dir=HF_HUB_CACHE + "/limix-preprocess",
             preprocess_num_jobs=self.num_cpus,
             seed=0,
         )
@@ -147,7 +85,9 @@ class _LimiX2Estimator:
     def predict_proba(self, X):
         assert not self.regression and self.model is not None and self.classes_ is not None
         proba = np.asarray(
-            self.model.predict(self._train_X, self._train_y, X, task_type="Classification")
+            self.model.predict(
+                self._train_X, self._train_y, normalize_categoricals(X), task_type="Classification"
+            )
         )
         assert np.array_equal(self.model.classes, self.classes_), (
             "LimiX-2 probability columns do not match training classes."
@@ -158,7 +98,9 @@ class _LimiX2Estimator:
         assert self.model is not None
         if self.regression:
             return np.asarray(
-                self.model.predict(self._train_X, self._train_y, X, task_type="Regression")
+                self.model.predict(
+                    self._train_X, self._train_y, normalize_categoricals(X), task_type="Regression"
+                )
             )
         assert self.classes_ is not None
         return self.classes_[self.predict_proba(X).argmax(axis=1)]

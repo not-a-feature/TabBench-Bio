@@ -8,7 +8,7 @@ pytest.importorskip("torch")
 pytest.importorskip("geneicl")
 
 import torch
-from geneicl import CKPT
+from geneicl import CKPT_CLS, CKPT_REG
 
 from tabbench_bio.dataset import TaskType
 from tabbench_bio.models import geneicl
@@ -30,7 +30,7 @@ def _data(classes=0):
     [
         (TaskType.Classification, 2),
         (TaskType.Classification, 3),
-        (TaskType.Classification, 10),
+        (TaskType.Classification, 12),
         (TaskType.Regression, 0),
     ],
 )
@@ -55,8 +55,9 @@ def test_released_checkpoint_fit_and_predict(task_type, classes):
     np.testing.assert_array_equal(est._encoder._encoder.categories_[0], categories)
     np.testing.assert_array_equal(est.model.X_, support)
     assert est.model._runner.device == "cpu"
-    assert est.model.ensemble_seed is None
-    assert CKPT.name == "trm_segmented8_s0.pt"
+    assert est.model.inference == "normal"
+    assert CKPT_CLS.name == "C20RFbal_s0.pt"
+    assert CKPT_REG.name == "R20RFs20Yv_s0.pt"
 
 
 @pytest.mark.parametrize(
@@ -77,16 +78,6 @@ def test_query_rows_do_not_change_other_predictions(task_type, classes):
     np.testing.assert_allclose(np.asarray(fn(query))[:1], first, rtol=1e-5, atol=1e-5)
 
 
-def test_more_than_ten_classes_fails_before_loading_weights(monkeypatch):
-    monkeypatch.setattr(geneicl, "GeneICL", lambda **kw: pytest.fail("Loaded weights"))
-    X, y = _data(11)
-    train = X.iloc[:40].copy()
-    train["target"] = y
-    model = EstimatorModel(create_geneicl, TaskType.Classification, num_cpus=1, device="cpu")
-    with pytest.raises(ValueError, match="2-10 classes"):
-        model.fit(train)
-
-
 def test_explicit_gpu_never_falls_back_to_cpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="CUDA is unavailable"):
@@ -95,12 +86,19 @@ def test_explicit_gpu_never_falls_back_to_cpu(monkeypatch):
         )
 
 
-def test_wrong_checkpoint_fails_before_loading_weights(monkeypatch):
-    monkeypatch.setattr(geneicl, "CHECKPOINT_SHA256", "wrong-checkpoint")
-    X, y = _data(0)
+@pytest.mark.parametrize(
+    "task_type,classes,attr",
+    [
+        (TaskType.Classification, 3, "CLS_CHECKPOINT_SHA256"),
+        (TaskType.Regression, 0, "REG_CHECKPOINT_SHA256"),
+    ],
+)
+def test_wrong_checkpoint_fails_before_loading_weights(monkeypatch, task_type, classes, attr):
+    monkeypatch.setattr(geneicl, attr, "wrong-checkpoint")
+    X, y = _data(classes)
     train = X.iloc[:40].copy()
     train["target"] = y
-    model = EstimatorModel(create_geneicl, TaskType.Regression, num_cpus=1, device="cpu")
+    model = EstimatorModel(create_geneicl, task_type, num_cpus=1, device="cpu")
     with pytest.raises(AssertionError, match="seed-0 checkpoint"):
         model.fit(train)
 

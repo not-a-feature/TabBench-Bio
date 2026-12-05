@@ -1,12 +1,13 @@
-"""Native estimator factory for GeneICL's released seed-0 checkpoint."""
+"""Native estimator factory for GeneICL 1.1.0 task-specific seed-0 checkpoints."""
 
 import numpy as np
-from geneicl import CKPT, GeneICL
+from geneicl import CKPT_CLS, CKPT_REG, GeneICL
 
 from tabbench_bio.io_utils import sha256_file
 from tabbench_bio.models._tfm import CategoricalEncoder, torch_device
 
-CHECKPOINT_SHA256 = "52609d58f5bb71850998bce8623404166cd651fcac1d450516cbd4eda7c858da"
+CLS_CHECKPOINT_SHA256 = "50aba0534331e081a4ad3169b31477d78cb1189e63289f5ae8b1a10455e1629f"
+REG_CHECKPOINT_SHA256 = "326fc5968ffe50e615d22ad44a329846ab2f6c02de76829586926460d65b74d0"
 
 
 class _GeneICLEstimator:
@@ -18,20 +19,16 @@ class _GeneICLEstimator:
         self.classes_: np.ndarray | None = None
 
     def fit(self, X, y):
-        if not self.regression:
-            classes = np.unique(y)
-            if not 2 <= len(classes) <= 10:
-                raise ValueError(
-                    "GeneICL supports 2-10 classes; it does not merge or drop classes."
-                )
-        assert sha256_file(CKPT) == CHECKPOINT_SHA256, "Unexpected GeneICL seed-0 checkpoint."
+        ckpt = CKPT_REG if self.regression else CKPT_CLS
+        expected_sha256 = REG_CHECKPOINT_SHA256 if self.regression else CLS_CHECKPOINT_SHA256
+        assert sha256_file(ckpt) == expected_sha256, "Unexpected GeneICL seed-0 checkpoint."
         self._encoder = CategoricalEncoder()
         train = self._encoder.fit_transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
         self.model = GeneICL(
             mode="regression" if self.regression else "classification",
-            ckpt=CKPT,
+            ckpt=ckpt,
             device=self.fit_device,
-            ensemble_seed=None,
+            inference="normal",
         )
         self.model.fit(train, y)
         if not self.regression:
