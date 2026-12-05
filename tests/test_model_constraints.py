@@ -8,6 +8,5 @@ def test_regular_feature_limits_match_the_benchmarked_adapters():
         "KUMO-TABULAR-LARGE": 500,
         "SELDON": 500,
         "SELDON-MINI": 500,
-        "REALTABPFN-V2.5": 2_000,
         "TABPFN-V3.5": 20_000,
     }

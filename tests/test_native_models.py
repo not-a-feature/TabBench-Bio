@@ -316,7 +316,6 @@ def test_verify_estimator_checks_required_backend_packages(monkeypatch):
     monkeypatch.setitem(sys.modules, "xgboost", None)
     with pytest.raises(ModuleNotFoundError):
         verify_estimator("XGB")
-    assert "tabpfn_extensions" in MODEL_REGISTRY["REALTABPFN-V2.5"].required_packages
     assert "tabpfn_extensions" in MODEL_REGISTRY["TABPFN-V3.5"].required_packages
     assert "tabpfn_extensions" in MODEL_REGISTRY["TABPFN-WIDE-5K-NE3"].required_packages
     for pkg in ("autogluon.tabular", "catboost", "tabicl", "tabdpt"):

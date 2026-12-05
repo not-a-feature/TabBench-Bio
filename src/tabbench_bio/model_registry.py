@@ -126,11 +126,6 @@ EXECUTION_REGISTRY = {
         environment="firepfn",
         estimator="tabbench_bio.models.firepfn:create_firepfn",
     ),
-    "REALTABPFN-V2.5": ExecutionSpec(
-        device="gpu",
-        estimator="tabbench_bio.models.tabpfn_v2:create_tabpfn_v2_5",
-        required_packages=("tabpfn", "tabpfn_extensions", "torch"),
-    ),
     "TABPFN-V3.5": ExecutionSpec(
         device="gpu",
         environment="tabpfn35",
