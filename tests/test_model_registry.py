@@ -40,14 +40,13 @@ def test_roster_inherits_execution_defaults():
 
 
 def test_aliases_and_checkpoint_overrides():
-    assert canonical_model_key("tabpfnwide") == "TABPFN-WIDE"
-    assert canonical_model_key("TABPFNV3") == "TABPFN-V3"
+    assert canonical_model_key("tabpfnv35") == "TABPFN-V3.5"
     spec = MODEL_REGISTRY["TABPFN-WIDE-5K-NE3"]
     assert dict(spec.hyperparameters) == {"model_name": "wide-v2-5k", "n_estimators": 3}
-    assert spec.adapter == MODEL_REGISTRY["TABPFN-WIDE"].adapter
+    assert spec.estimator == "tabbench_bio.models.tabpfn_wide:create_tabpfn_wide"
 
 
-@pytest.mark.parametrize("key", ["LIMIX-2", "GENEICL", "LIGHTPFN"])
+@pytest.mark.parametrize("key", ["LIMIX-2", "LIGHTPFN"])
 def test_class_limit_is_a_design_skip(tmp_path, monkeypatch, debug_config, key):
     from unittest.mock import Mock
 
@@ -90,7 +89,7 @@ def test_class_limit_is_a_design_skip(tmp_path, monkeypatch, debug_config, key):
     monkeypatch.setattr(predictions, "get_seeds", lambda config: [0])
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)
     model = Mock(side_effect=AssertionError("Must skip before fitting"))
-    monkeypatch.setattr(predictions, "AutoGluonModel", model)
+    monkeypatch.setattr(predictions, "EstimatorModel", model)
     predictions.compute_predictions(debug_config)
     attempt = ResultRepository(debug_config["output_dir"], debug_config).current(0, "toy_0", key)
     assert (attempt.status, attempt.reason) == ("skip", "class_limit")

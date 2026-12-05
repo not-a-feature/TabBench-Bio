@@ -349,7 +349,8 @@ class TabBenchBio:
                 self._key_list.append(self.get_key(dataset_name, target_idx))
                 self._task_type_list.append(task)
 
-        self._save_index()
+        if not os.path.exists(self._index_file):
+            self._save_index()
         self.is_initialized = True
 
     # ------------------------------------------------------------------

@@ -1,11 +1,8 @@
-"""Tests for bounded inference OOM retries and MITRA's initial sample limits."""
-
-from types import SimpleNamespace
+"""Tests for bounded inference OOM retries and calibrated memory priors."""
 
 import pandas as pd
 import pytest
 
-from tabbench_bio.models.mitra_limits import _train_with_actual_sample_limits
 from tabbench_bio.predictions import _memory_prior_skip_details, _predict_with_oom_batching
 
 
@@ -99,76 +96,3 @@ def test_only_an_enforced_memory_prior_skips_a_unit():
         "memory_prior_version": 2,
         "recommended_max_n_train": 10,
     }
-
-
-def test_mitra_starts_from_actual_support_and_query_sizes():
-    estimator = SimpleNamespace()
-    captured = {}
-
-    def create_config(task, dim_output, time_limit=None):
-        return (
-            SimpleNamespace(hyperparams={"max_samples_support": 8192, "max_samples_query": 1024}),
-            object,
-        )
-
-    estimator._create_config = create_config
-
-    def original_train(
-        estimator,
-        X_train,
-        y_train,
-        X_valid,
-        y_valid,
-        task,
-        dim_output,
-        n_classes=0,
-        time_limit=None,
-    ):
-        cfg, _ = estimator._create_config(task, dim_output, time_limit)
-        captured.update(cfg.hyperparams)
-        return "trained"
-
-    result = _train_with_actual_sample_limits(
-        original_train,
-        estimator,
-        X_train=range(500),
-        y_train=range(500),
-        X_valid=range(125),
-        y_valid=range(125),
-        task="classification",
-        dim_output=10,
-    )
-
-    assert result == "trained"
-    assert captured == {"max_samples_support": 500, "max_samples_query": 125}
-    assert estimator._create_config is create_config
-
-
-def test_mitra_does_not_raise_smaller_upstream_limits():
-    estimator = SimpleNamespace()
-    captured = {}
-
-    def create_config(task, dim_output, time_limit=None):
-        return (
-            SimpleNamespace(hyperparams={"max_samples_support": 256, "max_samples_query": 64}),
-            object,
-        )
-
-    estimator._create_config = create_config
-
-    def original_train(estimator, *args, **kwargs):
-        cfg, _ = estimator._create_config("classification", 10)
-        captured.update(cfg.hyperparams)
-
-    _train_with_actual_sample_limits(
-        original_train,
-        estimator,
-        X_train=range(500),
-        y_train=range(500),
-        X_valid=range(125),
-        y_valid=range(125),
-        task="classification",
-        dim_output=10,
-    )
-
-    assert captured == {"max_samples_support": 256, "max_samples_query": 64}

@@ -1,117 +1,119 @@
-"""Kumo Tabular models with their released ensemble and no internal column cap."""
+"""Native estimator factory for Kumo Tabular Large (sdm 0.3.0, uncached sequential ICL)."""
 
 import numpy as np
 import sdm
 import sdm.processing as sp
 import torch
-from autogluon.core.models import AbstractModel
 from huggingface_hub import hf_hub_download
-from sdm.processing.execution import RecipeExecution
 
-CHECKPOINT_REVISION = "bd7fa122b516c7355583873ffcf38f5e79403ebd"
+from tabbench_bio.models._tfm import torch_device
+
+CHECKPOINT_REVISION = "b2f5a9d6404e3574df6c30cc6ae66a30b8e4f06f"  # nvidia/Kumo-Tabular v1.0.1
 
 
-class KumoTabularMediumModel(AbstractModel):
-    ag_key = "KUMO-TABULAR-MEDIUM"
-    ag_name = "KumoTabularMedium"
-    size = "medium"
+class _KumoEstimator:
+    def __init__(self, task: str, *, fit_device: str, random_state: int) -> None:
+        self.task = task
+        self.regression = task == "regression"
+        self.fit_device = fit_device
+        self.random_state = random_state
+        self.model = None
+        self._stypes = None
+        self._recipe = None
+        self._x_context = None
+        self._y_context = None
+        self.classes_: np.ndarray | None = None
 
-    def _fit(self, X, y, num_cpus=1, num_gpus=0, **kwargs):
-        assert num_cpus >= 1
-        if num_gpus and not torch.cuda.is_available():
-            raise RuntimeError("Kumo requested a GPU, but CUDA is unavailable.")
-        torch.set_num_threads(num_cpus)
-        self._fit_device = "cuda:0" if num_gpus else "cpu"
-        regression = self.problem_type == "regression"
-        task = "regression" if regression else "classification"
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
         self.model = sdm.models.KumoTabular(
-            task=task, size=self.size, pretrained=False, device="meta"
+            task=self.task, size="large", pretrained=False, device="meta"
         )
         checkpoint = hf_hub_download(
             repo_id="nvidia/Kumo-Tabular",
-            filename=f"{self.size}/{'regressor' if regression else 'classifier'}.pt",
+            filename=f"large/{'regressor' if self.regression else 'classifier'}.pt",
             revision=CHECKPOINT_REVISION,
         )
-        self.model.models[task].load_state_dict(
-            torch.load(checkpoint, map_location=self._fit_device, weights_only=True), assign=True
-        )
-        X = self.preprocess(X)
-        self._stypes = sdm.infer_stypes(X, _low_cardinality="infer")
-        x = sdm.TableTensor.from_pandas(X, stypes=self._stypes, device=self._fit_device)
-        target = sdm.TableTensor.from_pandas(
-            y.rename("target").to_frame(),
-            stypes={"target": "numerical" if regression else "categorical"},
-            device=self._fit_device,
+        self.model.models[self.task].load_state_dict(
+            torch.load(checkpoint, map_location=self.fit_device, weights_only=True), assign=True
         )
         recipe = self.model.default_recipe()
         recipe.features = sp.Sequential(
             *(step for step in recipe.features if not isinstance(step, sp.SelectColumns))
         )
-        self._recipe_execution = RecipeExecution(recipe)
-        generator = torch.Generator(self._fit_device).manual_seed(42)
-        with torch.inference_mode():
-            contexts = self._recipe_execution.fit_transform(
-                x=x,
-                y=target,
-                related_tables=None,
-                num_members=8,
+        self._recipe = recipe
+
+    def fit(self, X, y):
+        if not self.regression:
+            self.classes_ = np.unique(y)
+        self.prepare()
+        self._stypes = sdm.infer_stypes(X)
+        self._x_context = sdm.TableTensor.from_pandas(X, stypes=self._stypes, device="cpu")
+        self._y_context = sdm.TableTensor.from_pandas(
+            y.rename("target").to_frame(),
+            stypes={"target": "numerical" if self.regression else "categorical"},
+            device="cpu",
+        )
+        return self
+
+    def _infer(self, X):
+        assert (
+            self.model is not None
+            and self._stypes is not None
+            and self._recipe is not None
+            and self._x_context is not None
+            and self._y_context is not None
+        )
+        x_context = self._x_context.to(self.fit_device)
+        y_context = self._y_context.to(self.fit_device)
+        x_query = sdm.TableTensor.from_pandas(X, stypes=self._stypes, device=self.fit_device)
+        generator = torch.Generator(self.fit_device).manual_seed(self.random_state)
+        with (
+            torch.inference_mode(),
+            torch.amp.autocast(
+                "cuda", dtype=torch.float16, enabled=self.fit_device.startswith("cuda")
+            ),
+        ):
+            return self.model(
+                x_context=x_context,
+                y_context=y_context,
+                x_query=x_query,
+                recipe=self._recipe,
+                num_estimators=8,
+                estimator_batch_size=1,
                 generator=generator,
             )
-        self._contexts = tuple(
-            context._replace(x=context.x.cpu(), y=context.y.cpu()) for context in contexts
-        )
-        self._rng_state = generator.get_state()
 
-    def _predict_proba(self, X, **kwargs):
-        x = sdm.TableTensor.from_pandas(
-            self.preprocess(X), stypes=self._stypes, device=self._fit_device
-        )
-        regression = self.problem_type == "regression"
-        with torch.inference_mode():
-            queries = self._recipe_execution.transform(x=x, related_tables=None)
-            generator = torch.Generator(self._fit_device).set_state(self._rng_state)
-            outputs = []
-            for context, query in zip(self._contexts, queries, strict=True):
-                context = context._replace(
-                    x=context.x.to(self._fit_device), y=context.y.to(self._fit_device)
-                )
-                with torch.autocast(
-                    "cuda", dtype=torch.float16, enabled=self._fit_device.startswith("cuda")
-                ):
-                    outputs += self.model._forward_members(
-                        contexts=[context],
-                        queries=[query],
-                        estimator_batch_size=None,
-                        generator=generator,
-                    )
-            if regression:
-                outputs = list(self._recipe_execution.inverse_transform_target(outputs))
-            output = self._recipe_execution.transform_output(outputs)
-        if regression:
-            prediction = output.numerical.float().mean(dim=-1).cpu().numpy()
-        else:
-            columns = output.columns[sdm.Stype.numerical]
-            order = [columns.index(str(i)) for i in range(self.num_classes)]
-            prediction = output.numerical[..., order].float().cpu().numpy()
-        expected = (len(X),) if regression else (len(X), self.num_classes)
-        assert prediction.shape == expected, "Unexpected Kumo prediction shape."
-        assert np.isfinite(prediction).all(), "Kumo returned non-finite predictions."
-        if not regression:
-            assert (prediction >= 0).all() and np.allclose(prediction.sum(axis=1), 1, atol=1e-5)
-        return self._convert_proba_to_unified_form(prediction)
+    def predict(self, X):
+        output = self._infer(X)
+        if self.regression:
+            return output.numerical.float().mean(dim=-1).cpu().numpy()
+        assert self.classes_ is not None
+        proba = self._ordered_proba(output)
+        return self.classes_[proba.argmax(axis=1)]
 
-    def _get_default_resources(self):
-        return torch.get_num_threads(), int(torch.cuda.is_available())
+    def predict_proba(self, X):
+        assert not self.regression, "predict_proba is only available for classification"
+        return self._ordered_proba(self._infer(X))
 
-    def _more_tags(self):
-        return {"can_refit_full": True}
-
-    @classmethod
-    def supported_problem_types(cls):
-        return ["binary", "multiclass", "regression"]
+    def _ordered_proba(self, output):
+        assert self.classes_ is not None
+        columns = output.columns[sdm.Stype.numerical]
+        order = [columns.index(str(c)) for c in self.classes_]
+        return output.numerical[..., order].float().cpu().numpy()
 
 
-class KumoTabularLargeModel(KumoTabularMediumModel):
-    ag_key = "KUMO-TABULAR-LARGE"
-    ag_name = "KumoTabularLarge"
-    size = "large"
+def create_kumo_large(
+    task: str,
+    *,
+    num_cpus: int,
+    device: str,
+    random_state: int,
+    params: dict,
+    time_limit: float | None,
+) -> _KumoEstimator:
+    assert task in ("classification", "regression"), f"Unsupported task: {task}"
+    assert not params, f"KUMO-TABULAR-LARGE does not accept parameters: {sorted(params)}"
+    fit_device = torch_device(device, num_cpus, "Kumo")
+    return _KumoEstimator(task, fit_device=fit_device, random_state=random_state)

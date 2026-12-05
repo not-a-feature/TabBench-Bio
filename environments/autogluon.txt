@@ -1,0 +1,3 @@
+# Optional AutoML reference environment (AUTOGLUON key only).
+# Install from the repository root.
+-e .[autogluon]

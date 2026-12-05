@@ -43,17 +43,16 @@ def test_prediction_pipeline_preserves_terminal_l40s_oom(tmp_path, monkeypatch, 
             return None
 
     class Model:
-        def __init__(self, **kwargs):
-            self.autogluon_path = None
-            self.predictor = None
+        def __init__(self, factory, task_type, **kwargs):
+            pass
 
-        def fit(self, data, *, groups):
+        def fit(self, data, *, groups=None):
             calls.append(len(data))
             raise RuntimeError("CUDA out of memory")
 
     monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)
-    monkeypatch.setattr(predictions, "AutoGluonModel", Model)
+    monkeypatch.setattr(predictions, "EstimatorModel", Model)
     monkeypatch.setattr(predictions, "_time_budget", lambda seconds: nullcontext())
     monkeypatch.setitem(
         sys.modules,

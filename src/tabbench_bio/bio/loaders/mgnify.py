@@ -31,6 +31,7 @@ import pandas as pd
 from tabbench_bio.bio.cache import default_bio_cache_dir
 from tabbench_bio.bio.clinical_endpoints import clinical_endpoint
 from tabbench_bio.bio.loaders.base import BioRawDataset
+from tabbench_bio.io_utils import read_lf_bytes
 
 if TYPE_CHECKING:
     from tabbench_bio.bio.datasets import BioDatasetSpec
@@ -44,7 +45,7 @@ GROUP_MAP_PATH = Path(__file__).parents[1] / "data" / "mgnify_groups.json"
 
 
 def grouping_digest() -> str:
-    return hashlib.sha256(GROUP_MAP_PATH.read_bytes()).hexdigest()
+    return hashlib.sha256(read_lf_bytes(GROUP_MAP_PATH)).hexdigest()
 
 
 def biological_groups(

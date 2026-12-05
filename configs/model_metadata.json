@@ -183,8 +183,8 @@
     "max_classes": null,
     "hidden": false,
     "training_data_overlap": false,
-    "source_url": "https://github.com/autogluon/autogluon",
-    "description": "This multilayer perceptron uses AutoGluon's PyTorch implementation for tabular classification and regression. It passes the input features through fully connected hidden layers with nonlinear activations to learn the prediction function."
+    "source_url": "https://github.com/pytorch/pytorch",
+    "description": "This standalone PyTorch multilayer perceptron trains fully connected hidden layers with layer normalization, SiLU activations, dropout, AdamW, and cosine learning-rate decay after train-only median imputation and standardization."
   },
   {
     "key": "REALMLP",
@@ -299,7 +299,7 @@
       "classification",
       "regression"
     ],
-    "max_classes": 10,
+    "max_classes": null,
     "hidden": false,
     "training_data_overlap": false,
     "source_url": "https://github.com/BoevaLab/GeneICL",
@@ -583,7 +583,7 @@
     "key": "NN_TORCH-TUNED",
     "base_model": "NN_TORCH",
     "display": "MLP (tuned)",
-    "description": "This variant uses AutoGluon's PyTorch multilayer perceptron, selecting its depth, hidden layer width, learning rate and dropout from a small grid. Selection uses a holdout drawn only from the training data, followed by a refit of the selected configuration."
+    "description": "This variant uses the standalone PyTorch multilayer perceptron, selecting its depth, hidden layer width, learning rate and dropout from a small grid on a training-only holdout before refitting on the full training fold."
   },
   {
     "key": "RF-TUNED",

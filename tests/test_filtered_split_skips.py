@@ -33,13 +33,13 @@ def test_missing_filtered_split_is_terminal_for_each_model_and_seed(
                     self._task_type_list[0],
                 )
 
-    def forbidden_model(**kwargs):
+    def forbidden_model(*args, **kwargs):
         pytest.fail("A filtered split must never instantiate a model")
 
     monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
     monkeypatch.setattr(predictions, "get_seeds", lambda config: [0, 1])
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)
-    monkeypatch.setattr(predictions, "AutoGluonModel", forbidden_model)
+    monkeypatch.setattr(predictions, "EstimatorModel", forbidden_model)
     # Each shard owns whole splits, including DUMMY and every dependent model.
     predictions.compute_predictions(debug_config, num_shards=2, shard_index=0)
     reader = ResultRepository.from_root(cell.parent, cell=cell.name)
@@ -90,7 +90,6 @@ def test_budgeted_cache_keeps_eligible_minority_class_and_test_rows(tmp_path):
 
 
 def test_loader_errors_are_not_converted_to_skips(tmp_path, monkeypatch, debug_config):
-    monkeypatch.setattr(predictions, "AutoGluonModel", object)
     cell = tmp_path / "experiment" / "cap_2000_n20"
     debug_config["output_dir"] = str(cell)
 

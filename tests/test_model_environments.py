@@ -89,3 +89,20 @@ def test_registered_models_have_profiles():
     profiles |= {spec.environment for spec in MODEL_REGISTRY.values()}
     for profile in profiles:
         assert (root / "environments" / f"{profile}.txt").is_file()
+
+
+def test_peer_environments_do_not_depend_on_autogluon():
+    root = Path(__file__).resolve().parents[1]
+    assert MODEL_REGISTRY["AUTOGLUON"].environment == "autogluon"
+    for key, spec in MODEL_REGISTRY.items():
+        if key != "AUTOGLUON":
+            assert spec.environment != "autogluon", f"Peer model {key} must not use autogluon"
+            assert spec.estimator is not None, f"Peer model {key} must declare a native estimator"
+    for path in (root / "environments").glob("*.txt"):
+        content = path.read_text(encoding="utf-8").lower()
+        if path.stem == "autogluon":
+            assert "requirements-autogluon-fork.txt" not in content
+            assert "autogluon" in content
+        else:
+            assert "autogluon" not in content, f"{path.name} must not depend on autogluon"
+            assert "requirements-autogluon-fork.txt" not in content

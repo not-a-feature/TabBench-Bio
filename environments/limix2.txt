@@ -1,6 +1,5 @@
-# LimiX-2; the similarly named PyPI limix package is unrelated.
--r ../requirements-autogluon-fork.txt
--e .[bio,autogluon]
-LimiX @ git+https://github.com/limix-ldm-ai/LimiX.git@516bf396333feb3198cf7aff8a6c10421f218e24
+# LimiX-2 V2.0.0.
+-e .[bio]
+ldm-limix @ git+https://github.com/limix-ldm-ai/LimiX.git@49a25fc190303041a3ce9dfd14a8c3234dd8b459
 torch>=2.9.1,<2.10
 huggingface-hub>=0.36.2,<0.37

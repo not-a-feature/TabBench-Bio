@@ -18,7 +18,7 @@ def test_workspace_exports_versioned_profiles_and_protects_existing_files(tmp_pa
         content = profile.read_text()
         assert "-e ." not in content
         assert f"]=={resources.__version__}" in content
-    assert (destination / "requirements-autogluon-fork.txt").is_file()
+    assert not (destination / "requirements-autogluon-fork.txt").exists()
     assert callable(load_model_factory(str(destination / "my_model.py")))
     with pytest.raises(AssertionError, match="new workspace"):
         resources.init_workspace(destination)

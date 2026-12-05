@@ -18,16 +18,15 @@ def test_existing_model_roster_contains_annotation():
             encoding="utf-8"
         )
     )
-    tabdpt = next(model for model in models if model["key"] == "TABDPT")
-    assert "training_data_overlap" not in tabdpt
     assert (
         next(model for model in catalog if model["key"] == "TABDPT")["training_data_overlap"]
         is True
     )
-    assert MODEL_REGISTRY["TABDPT"].training_data_overlap is True
+    assert all("training_data_overlap" not in model for model in models)
     registry = build_site.load_model_registry()
     assert build_site.model_meta("TABDPT", registry)["training_data_overlap"] is True
-    assert ("TABDPT", "gpu") in parse_models(models)
+    assert ("TABPFN-V3.5", "gpu") in parse_models(models)
+    assert MODEL_REGISTRY["TABPFN-V3.5"].training_data_overlap is False
 
 
 def test_annotation_applies_to_new_model():

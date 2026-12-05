@@ -1,52 +1,71 @@
-"""AutoGluon adapter for the released LightPFN 1.5.1 estimators."""
+"""Native estimator factory for the released LightPFN 1.5.1 estimators."""
 
 from importlib.metadata import version
 
-import torch
-from autogluon.core.models import AbstractModel
+import numpy as np
 from lightpfn import LightPFNClassifier, LightPFNRegressor
+
+from tabbench_bio.models._tfm import torch_device
 
 CHECKPOINT_REVISION = "00a2536cfd76dbac121e63b1da99b580c2be67c3"
 
 
-class LightPFNModel(AbstractModel):
-    ag_key = "LIGHTPFN"
-    ag_name = "LightPFN"
+class _LightPFNEstimator:
+    def __init__(self, task: str, *, fit_device: str, num_cpus: int, random_state: int) -> None:
+        self.regression = task == "regression"
+        self.fit_device = fit_device
+        self.num_cpus = num_cpus
+        self.random_state = random_state
+        self.model = None
+        self.classes_: np.ndarray | None = None
 
-    def _fit(self, X, y, num_cpus=1, num_gpus=0, **kwargs):
-        if version("lightpfn") != "1.5.1":
-            raise RuntimeError("LIGHTPFN requires lightpfn==1.5.1; install the lightpfn profile.")
-        if num_gpus and not torch.cuda.is_available():
-            raise RuntimeError("LightPFN requested a GPU, but CUDA is unavailable.")
-        if self.problem_type != "regression" and not 2 <= self.num_classes <= 10:
-            raise ValueError("LightPFN supports 2-10 classes.")
-        self._fit_device = "cuda:0" if num_gpus else "cpu"
-        estimator = LightPFNRegressor if self.problem_type == "regression" else LightPFNClassifier
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
+        estimator = LightPFNRegressor if self.regression else LightPFNClassifier
         self.model = estimator(
-            device=self._fit_device,
-            n_threads=num_cpus,
-            random_state=0,
+            device=self.fit_device,
+            n_threads=self.num_cpus,
+            random_state=self.random_state,
             repo_id="ueuegio/LightPFN",
             revision=CHECKPOINT_REVISION,
         )
-        # Let LightPFN handle categoricals and missing values with its released defaults.
-        self.model.fit(self.preprocess(X), y)
 
-    def _predict_proba(self, X, **kwargs):
-        predict = (
-            self.model.predict if self.problem_type == "regression" else self.model.predict_proba
-        )
-        return self._convert_proba_to_unified_form(predict(self.preprocess(X)))
+    def fit(self, X, y):
+        if not self.regression:
+            classes = np.unique(y)
+            if not 2 <= len(classes) <= 10:
+                raise ValueError("LightPFN supports 2-10 classes.")
+        self.prepare()
+        assert self.model is not None
+        self.model.fit(X, y)
+        if not self.regression:
+            self.classes_ = np.asarray(self.model.classes_)
+        return self
 
-    def get_device(self):
-        return self._fit_device
+    def predict(self, X):
+        assert self.model is not None
+        return self.model.predict(X)
 
-    def _get_default_resources(self):
-        return torch.get_num_threads(), int(torch.cuda.is_available())
+    def predict_proba(self, X):
+        assert not self.regression and self.model is not None
+        return self.model.predict_proba(X)
 
-    def _more_tags(self):
-        return {"can_refit_full": True}
 
-    @classmethod
-    def supported_problem_types(cls):
-        return ["binary", "multiclass", "regression"]
+def create_lightpfn(
+    task: str,
+    *,
+    num_cpus: int,
+    device: str,
+    random_state: int,
+    params: dict,
+    time_limit: float | None,
+) -> _LightPFNEstimator:
+    assert task in ("classification", "regression"), f"Unsupported task: {task}"
+    assert not params, f"LIGHTPFN does not accept parameters: {sorted(params)}"
+    if version("lightpfn") != "1.5.1":
+        raise RuntimeError("LIGHTPFN requires lightpfn==1.5.1; install the lightpfn profile.")
+    fit_device = torch_device(device, num_cpus, "LightPFN")
+    return _LightPFNEstimator(
+        task, fit_device=fit_device, num_cpus=num_cpus, random_state=random_state
+    )

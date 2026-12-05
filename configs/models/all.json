@@ -3,12 +3,6 @@
     "key": "DUMMY"
   },
   {
-    "key": "CAT"
-  },
-  {
-    "key": "GBM"
-  },
-  {
     "key": "KNN"
   },
   {
@@ -33,45 +27,11 @@
     "key": "TABM"
   },
   {
-    "_doc": "Advisory post-cap features x train-row observations from the 2026-08 full-grid run. None are enforced: every legacy OOM/model-limit cell is retried under the new memory handling, and only a newly observed OOM triggers sample fallback. MITRA's fixed 8k allocation and TabPFN-Wide's inference batching have changed; TabFM's observed fit boundary is not treated as certain either.",
-    "key": "MITRA",
-    "max_cells": 32000000,
-    "memory_prior_version": 1,
-    "enforce_memory_prior": false
-  },
-  {
-    "key": "REALTABPFN-V2"
-  },
-  {
-    "key": "REALTABPFN-V2.5"
-  },
-  {
-    "key": "TABPFN-V3"
-  },
-  {
     "key": "TABPFN-V3.5"
-  },
-  {
-    "key": "TABPFN-WIDE",
-    "max_cells": 54000000,
-    "memory_prior_version": 1,
-    "enforce_memory_prior": false
   },
   {
     "_doc": "Regular wide-v2-5k checkpoint with a three-member inference ensemble and the checkpoint-native one-feature grouping.",
     "key": "TABPFN-WIDE-5K-NE3"
-  },
-  {
-    "key": "TABFM",
-    "max_cells": 8500000,
-    "memory_prior_version": 1,
-    "enforce_memory_prior": false
-  },
-  {
-    "key": "TABDPT"
-  },
-  {
-    "key": "TABICL"
   },
   {
     "key": "GENEICL"
@@ -83,13 +43,7 @@
     "key": "FTFM"
   },
   {
-    "key": "CAUSILO"
-  },
-  {
     "key": "CAUSILO-1.5"
-  },
-  {
-    "key": "KUMO-TABULAR-MEDIUM"
   },
   {
     "key": "KUMO-TABULAR-LARGE"
@@ -108,6 +62,9 @@
   },
   {
     "key": "FIREPFN"
+  },
+  {
+    "key": "TABOMICS-8E"
   },
   {
     "key": "TABPFN-V4-API"

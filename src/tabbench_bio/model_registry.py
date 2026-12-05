@@ -10,10 +10,11 @@ from tabbench_bio.model_metadata import PUBLIC_METADATA_FIELDS, load_model_metad
 class ExecutionSpec:
     device: str
     environment: str = "standard"
-    adapter: str | None = None
+    estimator: str | None = None
     aliases: tuple[str, ...] = ()
     hyperparameters: tuple[tuple[str, object], ...] = ()
-    estimator: str | None = None
+    inner_validation: bool = False
+    required_packages: tuple[str, ...] = ()
     hard_max_cells: int | None = None
 
 
@@ -32,117 +33,140 @@ class ModelSpec:
     max_classes: int | None
     device: str
     environment: str = "standard"
-    adapter: str | None = None
+    estimator: str | None = None
     aliases: tuple[str, ...] = ()
     hyperparameters: tuple[tuple[str, object], ...] = ()
-    estimator: str | None = None
+    inner_validation: bool = False
+    required_packages: tuple[str, ...] = ()
     hard_max_cells: int | None = None
 
 
 EXECUTION_REGISTRY = {
-    "DUMMY": ExecutionSpec(device="cpu"),
-    "KNN": ExecutionSpec(device="cpu"),
-    "LR": ExecutionSpec(device="cpu"),
-    "RF": ExecutionSpec(device="cpu"),
-    "XT": ExecutionSpec(device="cpu"),
-    "CAT": ExecutionSpec(device="cpu"),
-    "GBM": ExecutionSpec(device="cpu"),
-    "XGB": ExecutionSpec(device="gpu"),
-    "NN_TORCH": ExecutionSpec(device="gpu"),
-    "REALMLP": ExecutionSpec(device="gpu"),
-    "TABM": ExecutionSpec(device="gpu"),
-    "MITRA": ExecutionSpec(device="gpu"),
-    "FTFM": ExecutionSpec(
-        device="gpu", environment="ftfm", adapter="tabbench_bio.models.ftfm:FTFMModel"
+    "DUMMY": ExecutionSpec(device="cpu", estimator="tabbench_bio.models.baselines:create_dummy"),
+    "KNN": ExecutionSpec(device="cpu", estimator="tabbench_bio.models.baselines:create_knn"),
+    "LR": ExecutionSpec(device="cpu", estimator="tabbench_bio.models.baselines:create_lr"),
+    "RF": ExecutionSpec(device="cpu", estimator="tabbench_bio.models.baselines:create_rf"),
+    "XT": ExecutionSpec(device="cpu", estimator="tabbench_bio.models.baselines:create_xt"),
+    "XGB": ExecutionSpec(
+        device="gpu",
+        estimator="tabbench_bio.models.baselines:create_xgb",
+        required_packages=("xgboost",),
     ),
-    "TABOMICS": ExecutionSpec(
-        device="gpu", environment="tabomics", adapter="tabbench_bio.models.tabomics:TabOmicsModel"
+    "NN_TORCH": ExecutionSpec(
+        device="gpu",
+        estimator="tabbench_bio.models.mlp:create_mlp",
+        required_packages=("torch",),
+    ),
+    "REALMLP": ExecutionSpec(
+        device="gpu",
+        estimator="tabbench_bio.models.baselines:create_realmlp",
+        inner_validation=True,
+        required_packages=("pytabkit", "torch"),
+    ),
+    "TABM": ExecutionSpec(
+        device="gpu",
+        estimator="tabbench_bio.models.baselines:create_tabm",
+        inner_validation=True,
+        required_packages=("pytabkit", "torch"),
+    ),
+    "FTFM": ExecutionSpec(
+        device="gpu", environment="ftfm", estimator="tabbench_bio.models.ftfm:create_ftfm"
     ),
     "TABOMICS-8E": ExecutionSpec(
         device="gpu",
         environment="tabomics",
-        adapter="tabbench_bio.models.tabomics:TabOmicsModel",
+        estimator="tabbench_bio.models.tabomics:create_tabomics",
         hyperparameters=(("n_estimators", 8),),
     ),
-    "CAUSILO": ExecutionSpec(
-        device="gpu", environment="causilo", adapter="tabbench_bio.models.causilo:CausiloModel"
-    ),
     "CAUSILO-1.5": ExecutionSpec(
-        device="gpu", environment="causilo15", adapter="tabbench_bio.models.causilo:Causilo15Model"
+        device="gpu",
+        environment="causilo15",
+        estimator="tabbench_bio.models.causilo:create_causilo_15",
     ),
     "GENEICL": ExecutionSpec(
-        device="gpu", environment="geneicl", adapter="tabbench_bio.models.geneicl:GeneICLModel"
+        device="gpu",
+        environment="geneicl",
+        estimator="tabbench_bio.models.geneicl:create_geneicl",
     ),
     "LIGHTPFN": ExecutionSpec(
-        device="gpu", environment="lightpfn", adapter="tabbench_bio.models.lightpfn:LightPFNModel"
-    ),
-    "KUMO-TABULAR-MEDIUM": ExecutionSpec(
         device="gpu",
-        environment="kumo",
-        adapter="tabbench_bio.models.kumo_tabular:KumoTabularMediumModel",
+        environment="lightpfn",
+        estimator="tabbench_bio.models.lightpfn:create_lightpfn",
     ),
     "KUMO-TABULAR-LARGE": ExecutionSpec(
         device="gpu",
         environment="kumo",
-        adapter="tabbench_bio.models.kumo_tabular:KumoTabularLargeModel",
+        estimator="tabbench_bio.models.kumo_tabular:create_kumo_large",
     ),
     "SELDON": ExecutionSpec(
-        device="gpu", environment="seldon", adapter="tabbench_bio.models.seldon:SeldonModel"
+        device="gpu",
+        environment="seldon",
+        estimator="tabbench_bio.models.seldon:create_seldon",
     ),
     "SELDON-MINI": ExecutionSpec(
-        device="gpu", environment="seldon", adapter="tabbench_bio.models.seldon:SeldonMiniModel"
+        device="gpu",
+        environment="seldon",
+        estimator="tabbench_bio.models.seldon:create_seldon_mini",
     ),
     "LIMIX-2": ExecutionSpec(
-        device="gpu", environment="limix2", adapter="tabbench_bio.models.limix_2:LimiX2Model"
+        device="gpu",
+        environment="limix2",
+        estimator="tabbench_bio.models.limix_2:create_limix_2",
     ),
     "LATTICE": ExecutionSpec(
         device="gpu",
         environment="lattice",
-        adapter="tabbench_bio.models.lattice:LatticeModel",
+        estimator="tabbench_bio.models.lattice:create_lattice",
     ),
     "FIREPFN": ExecutionSpec(
         device="gpu",
         environment="firepfn",
-        adapter="tabbench_bio.models.firepfn:FirePFNModel",
+        estimator="tabbench_bio.models.firepfn:create_firepfn",
     ),
     "TABPFN-V4-API": ExecutionSpec(
         device="cpu",
         environment="tabpfn4api",
         estimator="tabbench_bio.models.tabpfn_v4_api:create_model",
+        required_packages=("tabpfn_client",),
         hard_max_cells=20_480_000_000,
-    ),
-    "REALTABPFN-V2": ExecutionSpec(device="gpu"),
-    "REALTABPFN-V2.5": ExecutionSpec(device="gpu"),
-    "TABPFN-V3": ExecutionSpec(
-        device="gpu", adapter="tabbench_bio.models.tabpfn_v3:TabPFNV3Model", aliases=("TABPFNV3",)
     ),
     "TABPFN-V3.5": ExecutionSpec(
         device="gpu",
         environment="tabpfn35",
-        adapter="tabbench_bio.models.tabpfn_v3_5:TabPFNV35Model",
+        estimator="tabbench_bio.models.tabpfn_v3_5:create_tabpfn_v3_5",
         aliases=("TABPFNV35",),
-    ),
-    "TABPFN-WIDE": ExecutionSpec(
-        device="gpu",
-        adapter="tabbench_bio.models.tabpfn_wide:TabPFNWideModel",
-        aliases=("TABPFNWIDE",),
+        required_packages=("tabpfn", "tabpfn_extensions", "torch"),
     ),
     "TABPFN-WIDE-5K-NE3": ExecutionSpec(
         device="gpu",
-        adapter="tabbench_bio.models.tabpfn_wide:TabPFNWideModel",
+        estimator="tabbench_bio.models.tabpfn_wide:create_tabpfn_wide",
         hyperparameters=(("model_name", "wide-v2-5k"), ("n_estimators", 3)),
+        required_packages=("tabpfnwide", "tabpfn_extensions", "torch"),
     ),
-    "TABFM": ExecutionSpec(device="gpu", adapter="tabbench_bio.models.tabfm:TabFMModel"),
-    "TABDPT": ExecutionSpec(device="gpu"),
-    "TABICL": ExecutionSpec(device="gpu"),
-    "AUTOGLUON": ExecutionSpec(device="gpu"),
-    "FASTAI": ExecutionSpec(device="gpu"),
-    "TABPFN": ExecutionSpec(device="gpu"),
+    "AUTOGLUON": ExecutionSpec(
+        device="gpu",
+        environment="autogluon",
+        inner_validation=True,
+        required_packages=(
+            "autogluon.tabular",
+            "catboost",
+            "lightgbm",
+            "xgboost",
+            "pytabkit",
+            "tabpfn",
+            "tabicl",
+            "tabdpt",
+            "torch",
+            "loguru",
+            "einx",
+            "transformers",
+        ),
+    ),
 }
 
 
 def load_registry(metadata_path: Path | None = None) -> dict[str, ModelSpec]:
-    """Join validated JSON metadata with Python adapter/execution definitions."""
+    """Join validated JSON metadata with Python execution definitions."""
     metadata = load_model_metadata(metadata_path)
     missing = EXECUTION_REGISTRY.keys() - metadata.keys()
     if missing:
@@ -155,10 +179,11 @@ def load_registry(metadata_path: Path | None = None) -> dict[str, ModelSpec]:
     return registry
 
 
+_PUBLIC_METADATA = load_model_metadata()
 MODEL_REGISTRY = load_registry()
 MODEL_ALIASES = {alias: key for key, spec in EXECUTION_REGISTRY.items() for alias in spec.aliases}
-MODEL_CATEGORY = {key: spec.category for key, spec in MODEL_REGISTRY.items()}
-MODEL_DISPLAY = {key: spec.display for key, spec in MODEL_REGISTRY.items()}
+MODEL_CATEGORY = {key: entry["category"] for key, entry in _PUBLIC_METADATA.items()}
+MODEL_DISPLAY = {key: entry["display"] for key, entry in _PUBLIC_METADATA.items()}
 REGULAR_MAX_FEATURES = {
     key: spec.max_features for key, spec in MODEL_REGISTRY.items() if spec.max_features is not None
 }

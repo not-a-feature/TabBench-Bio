@@ -93,6 +93,16 @@ def writer_id() -> str:
     return _safe_writer_id(value)
 
 
+def _read_writer_filter(own_writer: str) -> frozenset[str] | None:
+    """Return allowed writer bundle stems from ``TABBENCH_READ_WRITERS``, or ``None`` for all."""
+    if "TABBENCH_READ_WRITERS" not in os.environ:
+        return None
+    raw = os.environ["TABBENCH_READ_WRITERS"]
+    allowed = {_safe_writer_id(part.strip()) for part in raw.split(",") if part.strip()}
+    allowed.add(own_writer)
+    return frozenset(allowed)
+
+
 def result_location(output_dir: str | os.PathLike[str]) -> tuple[Path, str]:
     """Return ``(result root, cell name)`` for a pipeline output directory."""
     output = Path(output_dir).resolve()
@@ -343,10 +353,7 @@ class ResultRepository:
         self.writer_path = self.root / WRITER_DIRECTORY / f"{self.writer}.sqlite"
         self.cell_filter = self.cell
         output_path = Path(output_dir).resolve()
-        bundle_paths = []
-        if (self.root / CANONICAL_FILENAME).is_file():
-            bundle_paths.append(self.root / CANONICAL_FILENAME)
-        bundle_paths.extend(sorted((self.root / WRITER_DIRECTORY).glob("*.sqlite")))
+        bundle_paths = self.bundle_paths()
         legacy_exists = next(output_path.glob("seed_*/stats/*.json"), None) is not None
         cell_registered = False
         for bundle_path in bundle_paths:
@@ -423,7 +430,10 @@ class ResultRepository:
             paths.append(canonical)
         writers = self.root / WRITER_DIRECTORY
         if writers.is_dir():
-            paths.extend(sorted(writers.glob("*.sqlite")))
+            allowed = _read_writer_filter(self.writer)
+            for candidate in sorted(writers.glob("*.sqlite")):
+                if allowed is None or candidate.stem in allowed:
+                    paths.append(candidate)
         return paths
 
     def reload(self) -> None:

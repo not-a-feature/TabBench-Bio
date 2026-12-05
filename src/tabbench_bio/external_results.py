@@ -21,7 +21,13 @@ from tabbench_bio.fold_metrics import (
     _open_results_sqlite,
     _validate_results_sqlite,
 )
-from tabbench_bio.io_utils import _atomic_path, read_result_blob, sha256_file, unpack_attempt_record
+from tabbench_bio.io_utils import (
+    _atomic_path,
+    read_lf_bytes,
+    read_result_blob,
+    sha256_file,
+    unpack_attempt_record,
+)
 from tabbench_bio.releases import EXTERNAL_RESULTS_URL
 from tabbench_bio.result_store import _merge_cell_config
 from tabbench_bio.seeds import get_seeds
@@ -378,7 +384,7 @@ def write_external_comparison(
         raise ValueError(f"Missing advanced model controls in {index}")
     html = html.replace(anchor, controls + anchor)
     app = Path(__file__).with_name("web") / WEB_APP
-    app_bytes = app.read_bytes().replace(b"\r\n", b"\n")
+    app_bytes = read_lf_bytes(app)
     app_id = hashlib.sha256(app_bytes).hexdigest()[:12]
     html, updated = re.subn(r'(?<=src="js/app\.js)\?[^"]*', f"?v={app_id}", html)
     if updated != 1:

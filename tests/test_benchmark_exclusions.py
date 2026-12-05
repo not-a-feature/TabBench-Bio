@@ -80,11 +80,11 @@ def test_prediction_runner_excludes_before_iteration_and_fit(tmp_path, monkeypat
             assert self._task_type_list == []
             return iter(())
 
-    def forbidden_model(**kwargs):
+    def forbidden_model(*args, **kwargs):
         pytest.fail("Excluded cells must not instantiate a model")
 
     monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
-    monkeypatch.setattr(predictions, "AutoGluonModel", forbidden_model)
+    monkeypatch.setattr(predictions, "EstimatorModel", forbidden_model)
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)
     predictions.compute_predictions(debug_config)
     repository = ResultRepository.from_root(cell.parent, cell=cell.name)

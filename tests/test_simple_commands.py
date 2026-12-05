@@ -10,6 +10,7 @@ import pytest
 from tabbench_bio import model_run
 from tabbench_bio.bio import datasets
 from tabbench_bio.cli import main
+from tabbench_bio.model_registry import MODEL_REGISTRY
 from tabbench_bio.result_store import ResultRepository
 
 
@@ -143,12 +144,14 @@ def test_autogluon_native_preset_passes_preflight(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(model_run, "worker_environment", lambda *a: ({}, {}))
     model_module = ModuleType("tabbench_bio.model")
-
-    def resolve(*args):
-        pytest.fail("The native AUTOGLUON preset must not resolve to a single model class")
-
-    model_module._resolve_hyperparameters = resolve
+    model_module.AutoGluonModel = object
     monkeypatch.setitem(model_run.sys.modules, "tabbench_bio.model", model_module)
+    for package in MODEL_REGISTRY["AUTOGLUON"].required_packages:
+        parts = package.split(".")
+        for idx in range(1, len(parts) + 1):
+            name = ".".join(parts[:idx])
+            if name not in model_run.sys.modules:
+                monkeypatch.setitem(model_run.sys.modules, name, ModuleType(name))
 
     def worker(command, **kwargs):
         if "-c" in command:

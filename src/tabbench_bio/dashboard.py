@@ -23,7 +23,7 @@ from tabbench_bio.external_results import (
     load_external_evaluations,
     write_external_comparison,
 )
-from tabbench_bio.io_utils import atomic_write_json, sha256_file
+from tabbench_bio.io_utils import atomic_write_json, read_lf_bytes, sha256_file
 from tabbench_bio.model_metadata import (
     hidden_model_ids,
     load_model_catalog,
@@ -563,7 +563,7 @@ def domain_elo_algorithm_sha256() -> str:
     digest = hashlib.sha256(inspect.getsource(_domain_elo_task).encode("utf-8"))
     digest.update(json.dumps(DOMAIN_ELO_OUTPUT_FIELDS).encode("ascii"))
     for path in DOMAIN_ELO_IMPLEMENTATION_FILES:
-        digest.update(path.read_bytes())
+        digest.update(read_lf_bytes(path))
     for dependency in DOMAIN_ELO_DEPENDENCIES:
         digest.update(f"{dependency}=={version(dependency)}\n".encode("ascii"))
     return digest.hexdigest()
