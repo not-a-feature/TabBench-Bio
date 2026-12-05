@@ -11,6 +11,17 @@
       "grid": [
         {
           "max_depth": [
+            6
+          ],
+          "learning_rate": [
+            0.3
+          ],
+          "n_estimators": [
+            100
+          ]
+        },
+        {
+          "max_depth": [
             3,
             6
           ],

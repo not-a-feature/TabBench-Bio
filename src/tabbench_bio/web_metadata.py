@@ -79,6 +79,18 @@ def build_llms_text(dashboard: dict[str, object], project_url: str) -> str:
         )
         or "No comparable completed folds with Random Forest yet."
     )
+    rated_cell_count = len({row["cell"] for row in dashboard["cell_elo"]})
+    intervals_overlap = len(reference) >= 2 and any(
+        row["Elo_hi"] >= reference[0]["Elo_lo"] for row in reference[1:5]
+    )
+    uncertainty_note = (
+        "The leading intervals overlap, so the displayed order should not be interpreted as a "
+        "statistically resolved universal ranking. Use the interactive controls or canonical "
+        "database for other operating points."
+        if intervals_overlap
+        else "Use the interactive controls or canonical database for other operating points and "
+        "per-dataset comparisons."
+    )
     evaluated_models = ", ".join(
         sorted(str(row["display"]) for row in dashboard["models"].values())
     )
@@ -121,7 +133,7 @@ Use the pages below for context and the canonical SQLite database for exact, str
 - {len(datasets):,} registered datasets: {task_counts["classification"]:,} classification, {task_counts["regression"]:,} regression.
 - Dataset modalities: {modality_summary}.
 - {int(meta["configured_model_count"]):,} configured model configurations; {len(dashboard["models"]):,} currently represented in aggregate results.
-- {len(dashboard["cell_options"]):,} feature-by-sample operating points currently have aggregate metrics.
+- {rated_cell_count:,} of {len(dashboard["cell_options"]):,} feature-by-sample operating points currently have Strict Elo ratings.
 - {int(meta["evaluation_points_per_model"]):,} configured dataset-cell-fold evaluation points per model.
 
 ## Current reference results
@@ -130,7 +142,7 @@ The predeclared reference operating point is {reference_label}. Bradley–Terry 
 
 {leaders}
 
-The leading intervals overlap, so the displayed order should not be interpreted as a statistically resolved universal ranking. Use the interactive controls or canonical database for other operating points.
+{uncertainty_note}
 
 ## Evaluated models
 

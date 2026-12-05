@@ -27,7 +27,7 @@ def create_ftfm(
     )
     return FTFMClassifier(
         n_estimators=8,
-        random_state=42,
+        random_state=random_state,
         device=fit_device,
         view_batch_size=1,
         model_path=checkpoint,

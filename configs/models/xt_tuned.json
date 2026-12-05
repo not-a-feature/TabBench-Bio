@@ -10,6 +10,11 @@
       "search_fraction": 0.8,
       "grid": [
         {
+          "bootstrap": [
+            false
+          ]
+        },
+        {
           "max_features": [
             "log2",
             0.1
@@ -22,16 +27,11 @@
         {
           "bootstrap": [
             false
-          ]
-        },
-        {
-          "bootstrap": [
-            false
           ],
           "max_features": [
+            "sqrt",
             "log2",
             0.1,
-            "sqrt",
             0.5
           ],
           "min_samples_leaf": [

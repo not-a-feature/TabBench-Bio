@@ -67,6 +67,8 @@ def test_tcml_v3_plan_generates_28_valid_cells_and_clean_jobs(tmp_path):
     assert all(job["model"] != "DUMMY" for job in all_jobs)
     assert "DUMMY" in plan["environments"]["standard"]
     assert "TABOMICS-8E" in plan["environments"]["tabomics"]
+    assert plan["environments"]["tabpfn4api"] == ["TABPFN-V4-API"]
+    assert any(job["model"] == "TABPFN-V4-API" for job in plan["cpu_jobs"])
     tuned_models = {job["model"] for job in all_jobs if job["model"].endswith("-TUNED")}
     assert tuned_models == {"RF-TUNED", "XT-TUNED", "LR-TUNED", "XGB-TUNED", "NN_TORCH-TUNED"}
 
@@ -124,6 +126,7 @@ def test_tcml_v3_shell_and_sbatch_scripts_use_lf_and_expected_slurm_flags():
         "JOB_OFFSET",
         "EXPECTED_CPU_COUNT",
         "tbb-v3-env",
+        "--job-name=tbb-v3-prep",
         "tbb-v3-prep",
         "tbb-v3-smoke",
         "tbb-v3-cpu",
@@ -143,3 +146,135 @@ def test_tcml_v3_shell_and_sbatch_scripts_use_lf_and_expected_slurm_flags():
 
     raw_grid = json.loads((REPO_ROOT / "configs/grid_sweep_all.json").read_text(encoding="utf-8"))
     assert raw_grid["time_limit"] == 3600
+
+
+def test_mark_fully_skipped_jobs_done_materializes_dummy_skips_and_respects_shards(
+    tmp_path, monkeypatch
+):
+    from tabbench_bio.config import config_for_cell
+    from tabbench_bio.doctor import check_results
+    from tabbench_bio.result_store import ResultRepository, consolidate_results
+
+    monkeypatch.setenv("TABBENCH_WRITER_ID", "tbb-v3-prep")
+
+    spec = importlib.util.spec_from_file_location("tcml_v3_run", TCML_DIR / "run.py")
+    assert spec is not None and spec.loader is not None
+    run_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run_mod)
+
+    results_dir = tmp_path / "results"
+    skip_dir = results_dir / "cap_2000_n200"
+    live_dir = results_dir / "cap_2000_n100"
+    skip_dir.mkdir(parents=True)
+    live_dir.mkdir(parents=True)
+    for cell_dir, n_train in ((skip_dir, 200), (live_dir, 100)):
+        cfg = config_for_cell(
+            2000,
+            n_train,
+            datasets=["OpenML-1458", "GEO-GSE10893"],
+            datasets_regression=[],
+            models=["DUMMY", "RF"],
+            limits={},
+            overrides={},
+            n_rep=1,
+            cv_folds=2,
+            time_limit=3600,
+            out_dir=str(cell_dir),
+            cache_dir=str(tmp_path / ".cache"),
+            test_size=0.2,
+            random_state=42,
+            min_samples_per_class=10,
+        )
+        (cell_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        # Simulate cmd_prepare having run only `--model DUMMY` under tbb-v3-prep.
+        repo = ResultRepository(cell_dir, {**cfg, "models": ["DUMMY"]})
+        for seed in (0, 1):
+            if n_train == 200:
+                for ds_key in ("GEO-GSE10893_0", "OpenML-1458_0"):
+                    repo.write(
+                        {
+                            "dataset": ds_key,
+                            "model": "DUMMY",
+                            "status": "skip",
+                            "reason": "duplicate_cell",
+                            "error": "duplicate_cell",
+                            "n_train_samples": 120,
+                            "n_test_samples": 30,
+                        },
+                        seed=seed,
+                    )
+            else:
+                # Shard 0 (GEO-GSE10893, Gene Expression sorts first) skipped; shard 1 (OpenML-1458) live.
+                repo.write(
+                    {
+                        "dataset": "GEO-GSE10893_0",
+                        "model": "DUMMY",
+                        "status": "skip",
+                        "reason": "duplicate_cell",
+                        "error": "duplicate_cell",
+                        "n_train_samples": 80,
+                        "n_test_samples": 20,
+                    },
+                    seed=seed,
+                )
+
+    plan = {
+        "run_root": str(tmp_path),
+        "results_dir": str(results_dir),
+        "cv_folds": 2,
+        "cells": [
+            {"cell": "cap_2000_n200", "config_path": str(skip_dir / "config.json")},
+            {"cell": "cap_2000_n100", "config_path": str(live_dir / "config.json")},
+        ],
+        "cpu_jobs": [
+            {
+                "job_id": "cpu-0000",
+                "cell": "cap_2000_n200",
+                "model": "RF",
+                "seed_index": None,
+                "num_shards": 1,
+                "shard_index": 0,
+            },
+            {
+                "job_id": "cpu-0001",
+                "cell": "cap_2000_n100",
+                "model": "RF",
+                "seed_index": None,
+                "num_shards": 2,
+                "shard_index": 0,
+            },
+            {
+                "job_id": "cpu-0002",
+                "cell": "cap_2000_n100",
+                "model": "RF",
+                "seed_index": None,
+                "num_shards": 2,
+                "shard_index": 1,
+            },
+        ],
+        "gpu_jobs": [],
+    }
+    run_mod._materialize_prepare_skips(plan)
+    run_mod._mark_fully_skipped_jobs_done(plan)
+    assert (tmp_path / "control/done/cpu-0000.done").is_file()
+    assert (tmp_path / "control/done/cpu-0001.done").is_file()
+    assert not (tmp_path / "control/done/cpu-0002.done").exists()
+    # Peer skip rows were persisted: cap_2000_n200 is complete; cap_2000_n100 has only the live shard pending.
+    db = consolidate_results(results_dir)
+    issues = check_results(db)
+    assert all("cap_2000_n200" not in issue and "GEO-GSE10893_0" not in issue for issue in issues)
+    repo = ResultRepository.from_root(results_dir, cell="cap_2000_n200")
+    for seed in (0, 1):
+        for ds_key in ("GEO-GSE10893_0", "OpenML-1458_0"):
+            attempt = repo.current(seed, ds_key, "RF")
+            assert attempt is not None and (attempt.status, attempt.reason) == (
+                "skip",
+                "duplicate_cell",
+            )
+
+
+def test_submit_sh_resume_windows_stay_below_slurm_max_array_size():
+    submit_text = (TCML_DIR / "submit.sh").read_text(encoding="utf-8")
+    assert "JOB_OFFSET=${chunk_offset}" in submit_text
+    assert "windows.setdefault(idx // chunk_size, []).append(idx)" in submit_text
+    assert "rel = [idx - offset for idx in windows[window]]" in submit_text

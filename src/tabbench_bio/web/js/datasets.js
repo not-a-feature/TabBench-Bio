@@ -1,6 +1,6 @@
 "use strict";
 
-const SOURCE_LABELS = {openml: "OpenML", geo: "GEO", geo_matrix: "GEO", tcga: "TCGA", mgnify: "MGnify", tdc: "TDC", chembl: "ChEMBL", gp: "Genomic prediction", local: "Local", fusionai: "FusionAI", metagenomics: "MetaML"};
+const SOURCE_LABELS = {openml: "OpenML", geo: "GEO", geo_matrix: "GEO", tcga: "TCGA", mgnify: "MGnify", tdc: "TDC", chembl: "ChEMBL", gp: "Genomic prediction", local: "Local", fusionai: "FusionAI", metagenomics: "MetaML", moleculenet: "MoleculeNet", metabolomics: "Metabolomics"};
 const DATASET_FILTERS = ["modality", "task", "source"];
 const MODEL_LINE_COLORS = ["#a11e3b", "#168c85", "#b58928", "#8277cc", "#3682b9", "#ce7454", "#71974e", "#c666a3"];
 let ACTIVE_DATASET = null;

@@ -18,18 +18,24 @@ class _GeneICLEstimator:
         self.model: GeneICL | None = None
         self.classes_: np.ndarray | None = None
 
-    def fit(self, X, y):
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
         ckpt = CKPT_REG if self.regression else CKPT_CLS
         expected_sha256 = REG_CHECKPOINT_SHA256 if self.regression else CLS_CHECKPOINT_SHA256
         assert sha256_file(ckpt) == expected_sha256, "Unexpected GeneICL seed-0 checkpoint."
-        self._encoder = CategoricalEncoder()
-        train = self._encoder.fit_transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
         self.model = GeneICL(
             mode="regression" if self.regression else "classification",
             ckpt=ckpt,
             device=self.fit_device,
             inference="normal",
         )
+
+    def fit(self, X, y):
+        self.prepare()
+        assert self.model is not None
+        self._encoder = CategoricalEncoder()
+        train = self._encoder.fit_transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
         self.model.fit(train, y)
         if not self.regression:
             self.classes_ = np.asarray(self.model.classes_)

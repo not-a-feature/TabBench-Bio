@@ -9,7 +9,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tabbench_bio.result_store import ResultRepository
+from tabbench_bio.benchmark import TabBenchBio
+from tabbench_bio.bio import get_spec, is_bio_dataset
+from tabbench_bio.config import load_config
+from tabbench_bio.exclusions import materialize_dummy_skips, materialize_exclusions
+from tabbench_bio.result_store import ResultRepository, consolidate_results
+from tabbench_bio.seeds import get_seeds
 
 
 def _venv_python(venv_root: Path, profile: str) -> Path:
@@ -26,6 +31,7 @@ def _worker_env(
     device: str,
     threads: int,
     writer_id: str,
+    read_writers: tuple[str, ...] | None = None,
 ) -> dict[str, str]:
     assert device in ("cpu", "gpu"), f"Invalid device: {device!r}"
     assert threads >= 1, f"threads must be >= 1, got {threads}"
@@ -61,6 +67,11 @@ def _worker_env(
     env["MPLBACKEND"] = "Agg"
     env["PYTHONUNBUFFERED"] = "1"
     env["TABBENCH_WRITER_ID"] = writer_id
+    if read_writers is None:
+        if "TABBENCH_READ_WRITERS" in env:
+            del env["TABBENCH_READ_WRITERS"]
+    else:
+        env["TABBENCH_READ_WRITERS"] = ",".join(read_writers)
     return env
 
 
@@ -80,6 +91,7 @@ def cmd_prepare(plan: dict, threads: int) -> None:
         device="cpu",
         threads=threads,
         writer_id="tbb-v3-prep",
+        read_writers=("tbb-v3-prep",),
     )
     # Prepare cache and run DUMMY on the capped full-sample cell (covers every enabled dataset).
     subprocess.run(
@@ -170,6 +182,82 @@ def cmd_prepare(plan: dict, threads: int) -> None:
             env=env,
             check=True,
         )
+    _materialize_prepare_skips(plan)
+    _mark_fully_skipped_jobs_done(plan)
+
+
+def _ordered_cell_keys(cfg: dict) -> list[str]:
+    datasets = [*cfg["datasets_classification"], *cfg["datasets_regression"]]
+    datasets.sort(
+        key=lambda name: (
+            not (is_bio_dataset(name) and get_spec(name).data_type == "Gene Expression")
+        )
+    )
+    return [TabBenchBio.get_key(name, 0) for name in datasets]
+
+
+def _materialize_prepare_skips(plan: dict) -> None:
+    """Persist peer exclusion and DUMMY-gated skip records under the prepare writer."""
+    prev_writer = os.environ["TABBENCH_WRITER_ID"] if "TABBENCH_WRITER_ID" in os.environ else None
+    prev_read = (
+        os.environ["TABBENCH_READ_WRITERS"] if "TABBENCH_READ_WRITERS" in os.environ else None
+    )
+    os.environ["TABBENCH_WRITER_ID"] = "tbb-v3-prep"
+    os.environ["TABBENCH_READ_WRITERS"] = "tbb-v3-prep"
+    try:
+        for cell in plan["cells"]:
+            cfg = load_config(cell["config_path"])
+            repo = ResultRepository(cfg["output_dir"], cfg)
+            seeds = get_seeds(cfg)
+            keys = _ordered_cell_keys(cfg)
+            materialize_exclusions(repo, seeds, cfg["models"], keys)
+            materialize_dummy_skips(repo, seeds, cfg["models"], keys)
+    finally:
+        if prev_writer is None:
+            del os.environ["TABBENCH_WRITER_ID"]
+        else:
+            os.environ["TABBENCH_WRITER_ID"] = prev_writer
+        if prev_read is None:
+            del os.environ["TABBENCH_READ_WRITERS"]
+        else:
+            os.environ["TABBENCH_READ_WRITERS"] = prev_read
+
+
+def _mark_fully_skipped_jobs_done(plan: dict) -> None:
+    """Pre-mark worker jobs whose owned (seed, dataset) units are already all terminal skips."""
+    results_dir = Path(plan["results_dir"])
+    done_dir = Path(plan["run_root"]) / "control/done"
+    cv_folds = int(plan["cv_folds"])
+    cell_info: dict[str, tuple[list[str], ResultRepository]] = {}
+    for cell in plan["cells"]:
+        cfg = json.loads(Path(cell["config_path"]).read_text(encoding="utf-8"))
+        keys = _ordered_cell_keys(cfg)
+        repo = ResultRepository.from_root(results_dir, cell=cell["cell"])
+        cell_info[cell["cell"]] = (keys, repo)
+    marked = 0
+    for job in (*plan["cpu_jobs"], *plan["gpu_jobs"]):
+        keys, repo = cell_info[job["cell"]]
+        seeds = list(range(cv_folds)) if job["seed_index"] is None else [int(job["seed_index"])]
+        if not keys:
+            continue
+        num_shards = int(job["num_shards"])
+        shard_index = int(job["shard_index"])
+        owned_keys = [key for idx, key in enumerate(keys) if idx % num_shards == shard_index]
+        all_skipped = True
+        for seed in seeds:
+            for key in owned_keys:
+                attempt = repo.current(seed, key, job["model"])
+                if attempt is None or attempt.status != "skip":
+                    all_skipped = False
+                    break
+            if not all_skipped:
+                break
+        if all_skipped:
+            done_dir.mkdir(parents=True, exist_ok=True)
+            (done_dir / f"{job['job_id']}.done").write_text("ok\n", encoding="utf-8")
+            marked += 1
+    if marked:
+        print(f"[prepare] Pre-marked {marked} fully-skipped worker job(s) as done", flush=True)
 
 
 def cmd_smoke(plan: dict, threads: int) -> None:
@@ -220,6 +308,7 @@ def cmd_smoke(plan: dict, threads: int) -> None:
         device="cpu",
         threads=threads,
         writer_id="tbb-v3-smoke",
+        read_writers=("tbb-v3-prep", "tbb-v3-smoke"),
     )
     subprocess.run(
         [
@@ -253,6 +342,9 @@ def cmd_smoke(plan: dict, threads: int) -> None:
     assert len(matched) == 1 and matched.iloc[0]["status"] == "pass", (
         f"Smoke RF check did not record status=='pass': {matched.to_dict('records')}"
     )
+    # Publish prepare + smoke results to the lock-free canonical database so parallel
+    # workers only read results.sqlite plus their own writer bundle.
+    consolidate_results(results_dir)
     smoke_marker = Path(plan["run_root"]) / "control/smoke.ok"
     smoke_marker.write_text("ok\n", encoding="utf-8")
 
@@ -274,11 +366,13 @@ def cmd_worker(plan: dict, stage: str, job_index: int, threads: int) -> None:
         print(f"[{job['job_id']}] already completed ({done_marker}); skipping", flush=True)
         return
     py = _venv_python(Path(plan["venv_root"]), job["environment"])
+    job_writer = f"tbb-v3-{job['job_id']}"
     env = _worker_env(
         python=py,
         device=job["device"],
         threads=threads,
-        writer_id=f"tbb-v3-{job['job_id']}",
+        writer_id=job_writer,
+        read_writers=(job_writer,),
     )
     command = [
         str(py),

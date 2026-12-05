@@ -43,7 +43,7 @@ def test_fallback_rejects_different_inherited_nan_policies():
     _assert_compatible_configs(target, source, "RF-TUNED")
 
 
-@pytest.mark.parametrize("parent,count", [("RF", 8), ("XT", 13), ("XGB", 20), ("LR", 6)])
+@pytest.mark.parametrize("parent,count", [("RF", 8), ("XT", 13), ("XGB", 21), ("LR", 7)])
 def test_shipped_grids_load_for_both_tasks(tmp_path, debug_config, parent, count):
     roster = Path(__file__).parents[1] / f"configs/models/{parent.lower()}_tuned.json"
     key = f"{parent}-TUNED"
@@ -82,11 +82,17 @@ def test_mlp_grid_uses_registered_parent_and_supported_architecture_parameters()
     assert model_entry(roster[0])["device"] == "gpu"
     for task in ("classification", "regression"):
         grid = candidates(spec, task)
-        assert {} not in grid and len(grid) == 16
-        assert {c["num_layers"] for c in grid} == {2, 4}
+        assert {} not in grid and len(grid) == 17
+        assert grid[0] == {
+            "num_layers": 3,
+            "hidden_size": 128,
+            "learning_rate": 0.001,
+            "dropout_prob": 0.1,
+        }
+        assert {c["num_layers"] for c in grid} == {2, 3, 4}
         assert {c["hidden_size"] for c in grid} == {64, 128}
         assert {c["learning_rate"] for c in grid} == {0.0003, 0.001}
-        assert {c["dropout_prob"] for c in grid} == {0.0, 0.2}
+        assert {c["dropout_prob"] for c in grid} == {0.0, 0.1, 0.2}
 
 
 @pytest.mark.parametrize("grid", [[], [{}, {}], [{"max_depth": []}], [{"ag_args": [{}]}]])

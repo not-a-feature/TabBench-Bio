@@ -105,49 +105,122 @@ submit_chunked_array() {
     local extra_args=("$@")
     local ids=()
     local prev_id=""
-    local offset=0
     local chunk_idx=0
-    while [[ "$offset" -lt "$total" ]]; do
-        local remaining=$((total - offset))
-        local count="$ARRAY_CHUNK_SIZE"
-        if [[ "$remaining" -lt "$count" ]]; then
-            count="$remaining"
+    if [[ "$RESUME" -eq 1 ]]; then
+        local chunk_lines
+        chunk_lines=$(
+            python3 - "$RUN_ROOT/control/jobs.json" "$RUN_ROOT/control/done" "$stage" "$ARRAY_CHUNK_SIZE" <<'PY'
+import json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+done_dir = pathlib.Path(sys.argv[2])
+stage = sys.argv[3]
+chunk_size = int(sys.argv[4])
+jobs = plan["cpu_jobs"] if stage == "cpu" else plan["gpu_jobs"]
+pending = [i for i, j in enumerate(jobs) if not (done_dir / f"{j['job_id']}.done").is_file()]
+def _compact(idxs):
+    ranges, start, prev = [], idxs[0], idxs[0]
+    for x in idxs[1:]:
+        if x == prev + 1:
+            prev = x
+        else:
+            ranges.append(f"{start}-{prev}" if start != prev else str(start))
+            start = prev = x
+    ranges.append(f"{start}-{prev}" if start != prev else str(start))
+    return ",".join(ranges)
+windows = {}
+for idx in pending:
+    windows.setdefault(idx // chunk_size, []).append(idx)
+for window in sorted(windows):
+    offset = window * chunk_size
+    rel = [idx - offset for idx in windows[window]]
+    print(f"{offset}\t{_compact(rel)}")
+PY
+        ) || return 1
+        if [[ -z "$chunk_lines" ]]; then
+            echo ""
+            return 0
         fi
-        local max_idx=$((count - 1))
-        local job_name="tbb-v3-${stage}"
-        if [[ "$total" -gt "$ARRAY_CHUNK_SIZE" ]]; then
-            job_name="tbb-v3-${stage}-${chunk_idx}"
-        fi
-        local dep_args=()
-        local dep_spec=""
-        if [[ -n "$base_dep" && -n "$prev_id" ]]; then
-            dep_spec="${base_dep},afterany:${prev_id}"
-        elif [[ -n "$base_dep" ]]; then
-            dep_spec="$base_dep"
-        elif [[ -n "$prev_id" ]]; then
-            dep_spec="afterany:${prev_id}"
-        fi
-        if [[ -n "$dep_spec" ]]; then
-            dep_args=(--dependency="$dep_spec" --kill-on-invalid-dep=yes)
-        fi
-        local job_id
-        job_id=$(submit \
-            --job-name="$job_name" \
-            ${dep_args[@]+"${dep_args[@]}"} \
-            ${extra_args[@]+"${extra_args[@]}"} \
-            --array="0-${max_idx}%${max_conc}" \
-            --export="${EXPORT_VARS},JOB_OFFSET=${offset}" \
-            --output="$LOG_DIR/${job_name}-%A_%a.out" \
-            "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" "$stage") || return 1
-        if [[ -z "$job_id" ]]; then
-            echo "Empty SLURM job ID returned for ${job_name}" >&2
-            return 1
-        fi
-        ids+=("$job_id")
-        prev_id="$job_id"
-        offset=$((offset + count))
-        chunk_idx=$((chunk_idx + 1))
-    done
+        mapfile -t CHUNKS <<<"$chunk_lines"
+        for chunk_line in "${CHUNKS[@]}"; do
+            local chunk_offset chunk_spec
+            IFS=$'\t' read -r chunk_offset chunk_spec <<<"$chunk_line"
+            local job_name="tbb-v3-${stage}"
+            if [[ "${#CHUNKS[@]}" -gt 1 ]]; then
+                job_name="tbb-v3-${stage}-${chunk_idx}"
+            fi
+            local dep_args=()
+            local dep_spec=""
+            if [[ -n "$base_dep" && -n "$prev_id" ]]; then
+                dep_spec="${base_dep},afterany:${prev_id}"
+            elif [[ -n "$base_dep" ]]; then
+                dep_spec="$base_dep"
+            elif [[ -n "$prev_id" ]]; then
+                dep_spec="afterany:${prev_id}"
+            fi
+            if [[ -n "$dep_spec" ]]; then
+                dep_args=(--dependency="$dep_spec" --kill-on-invalid-dep=yes)
+            fi
+            local job_id
+            job_id=$(submit \
+                --job-name="$job_name" \
+                ${dep_args[@]+"${dep_args[@]}"} \
+                ${extra_args[@]+"${extra_args[@]}"} \
+                --array="${chunk_spec}%${max_conc}" \
+                --export="${EXPORT_VARS},JOB_OFFSET=${chunk_offset}" \
+                --output="$LOG_DIR/${job_name}-%A_%a.out" \
+                "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" "$stage") || return 1
+            if [[ -z "$job_id" ]]; then
+                echo "Empty SLURM job ID returned for ${job_name}" >&2
+                return 1
+            fi
+            ids+=("$job_id")
+            prev_id="$job_id"
+            chunk_idx=$((chunk_idx + 1))
+        done
+    else
+        local offset=0
+        while [[ "$offset" -lt "$total" ]]; do
+            local remaining=$((total - offset))
+            local count="$ARRAY_CHUNK_SIZE"
+            if [[ "$remaining" -lt "$count" ]]; then
+                count="$remaining"
+            fi
+            local max_idx=$((count - 1))
+            local job_name="tbb-v3-${stage}"
+            if [[ "$total" -gt "$ARRAY_CHUNK_SIZE" ]]; then
+                job_name="tbb-v3-${stage}-${chunk_idx}"
+            fi
+            local dep_args=()
+            local dep_spec=""
+            if [[ -n "$base_dep" && -n "$prev_id" ]]; then
+                dep_spec="${base_dep},afterany:${prev_id}"
+            elif [[ -n "$base_dep" ]]; then
+                dep_spec="$base_dep"
+            elif [[ -n "$prev_id" ]]; then
+                dep_spec="afterany:${prev_id}"
+            fi
+            if [[ -n "$dep_spec" ]]; then
+                dep_args=(--dependency="$dep_spec" --kill-on-invalid-dep=yes)
+            fi
+            local job_id
+            job_id=$(submit \
+                --job-name="$job_name" \
+                ${dep_args[@]+"${dep_args[@]}"} \
+                ${extra_args[@]+"${extra_args[@]}"} \
+                --array="0-${max_idx}%${max_conc}" \
+                --export="${EXPORT_VARS},JOB_OFFSET=${offset}" \
+                --output="$LOG_DIR/${job_name}-%A_%a.out" \
+                "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" "$stage") || return 1
+            if [[ -z "$job_id" ]]; then
+                echo "Empty SLURM job ID returned for ${job_name}" >&2
+                return 1
+            fi
+            ids+=("$job_id")
+            prev_id="$job_id"
+            offset=$((offset + count))
+            chunk_idx=$((chunk_idx + 1))
+        done
+    fi
     local IFS=":"
     echo "${ids[*]}"
 }
@@ -168,7 +241,7 @@ if [[ "$RESUME" -eq 0 ]]; then
         --dependency="afterok:${ENV_JOB}" \
         --kill-on-invalid-dep=yes \
         --partition=day \
-        --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=06:00:00 \
+        --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=24:00:00 \
         --export="$EXPORT_VARS" \
         --output="$LOG_DIR/tbb-v3-prep-%j.out" \
         "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" prepare)
@@ -196,10 +269,23 @@ GPU_JOBS=$(submit_chunked_array \
     --partition=L40Sday --account=l40s --gres=gpu:L40S:1 \
     --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=24:00:00)
 
+FINALIZE_DEPS=()
+if [[ -n "$CPU_JOBS" ]]; then
+    FINALIZE_DEPS+=("$CPU_JOBS")
+fi
+if [[ -n "$GPU_JOBS" ]]; then
+    FINALIZE_DEPS+=("$GPU_JOBS")
+fi
+FINALIZE_DEP_ARGS=()
+if [[ "${#FINALIZE_DEPS[@]}" -gt 0 ]]; then
+    IFS=":"
+    FINALIZE_DEP_ARGS=(--dependency="afterok:${FINALIZE_DEPS[*]}" --kill-on-invalid-dep=yes)
+    unset IFS
+fi
+
 FINALIZE_JOB=$(submit \
     --job-name=tbb-v3-finalize \
-    --dependency="afterok:${CPU_JOBS}:${GPU_JOBS}" \
-    --kill-on-invalid-dep=yes \
+    ${FINALIZE_DEP_ARGS[@]+"${FINALIZE_DEP_ARGS[@]}"} \
     --partition=day \
     --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=04:00:00 \
     --export="$EXPORT_VARS" \
@@ -214,6 +300,6 @@ if [[ "$RESUME" -eq 0 ]]; then
     echo "  tbb-v3-prep:   $PREP_JOB"
     echo "  tbb-v3-smoke:  $SMOKE_JOB"
 fi
-echo "  tbb-v3-cpu:    $CPU_JOBS ($CPU_COUNT jobs)"
-echo "  tbb-v3-gpu:    $GPU_JOBS ($GPU_COUNT jobs)"
+echo "  tbb-v3-cpu:    ${CPU_JOBS:-none} ($CPU_COUNT total)"
+echo "  tbb-v3-gpu:    ${GPU_JOBS:-none} ($GPU_COUNT total)"
 echo "  tbb-v3-final:  $FINALIZE_JOB"

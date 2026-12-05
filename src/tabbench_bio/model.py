@@ -203,7 +203,12 @@ class AutoGluonModel:
         n_total = len(lb)
         is_ensemble = lb["model"].str.contains("Ensemble|Stack", case=False, na=False)
         n_base = int((~is_ensemble).sum())
-        ag_total = float(lb["fit_time"].sum()) if "fit_time" in lb.columns else None
+        if "fit_time_marginal" in lb.columns:
+            ag_total = float(lb["fit_time_marginal"].sum())
+        elif "fit_time" in lb.columns:
+            ag_total = float(lb.loc[~is_ensemble, "fit_time"].sum())
+        else:
+            ag_total = None
         ag_per = (ag_total / n_base) if (ag_total is not None and n_base > 0) else None
         return {
             "n_models_trained": n_total,

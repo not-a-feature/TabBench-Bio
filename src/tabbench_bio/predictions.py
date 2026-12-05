@@ -18,6 +18,7 @@ Usage
 
 import copy
 import gc
+import importlib.util
 import json
 import logging
 import os
@@ -269,7 +270,6 @@ except Exception:
 
 _RAPL_PATH = "/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj"
 _RAPL_MAX_PATH = "/sys/class/powercap/intel-rapl/intel-rapl:0/max_energy_range_uj"
-_HAS_RAPL = os.path.isfile(_RAPL_PATH)
 
 
 def _read_rapl():
@@ -278,6 +278,9 @@ def _read_rapl():
             return int(f.read().strip())
     except Exception:
         return None
+
+
+_HAS_RAPL = os.path.isfile(_RAPL_PATH) and _read_rapl() is not None
 
 
 def _visible_gpu_handle():
@@ -301,6 +304,30 @@ def _gpu_power_handle(process_id: int):
     except (ImportError, AttributeError, RuntimeError, _pynvml.NVMLError) as exc:
         logger.warning("GPU power measurement unavailable: %s", exc)
         return None
+
+
+_CUDA_WARMED = False
+
+
+def _warmup_cuda() -> None:
+    """Initialize the CUDA context once per process before timed GPU fits."""
+    global _CUDA_WARMED
+    if _CUDA_WARMED or importlib.util.find_spec("torch") is None:
+        return
+    import torch
+
+    if torch.cuda.is_available():
+        torch.zeros(1, device="cuda")
+        torch.cuda.synchronize()
+        _CUDA_WARMED = True
+
+
+def _cuda_sync() -> None:
+    """Wait for queued CUDA work to finish before stopping fit or inference timers."""
+    if "torch" in sys.modules:
+        torch_mod = sys.modules["torch"]
+        if torch_mod.cuda.is_available():
+            torch_mod.cuda.synchronize()
 
 
 class _PowerTracker:
@@ -394,26 +421,47 @@ def _apply_nan_policy(
     if policy not in _NAN_POLICIES:
         raise ValueError(f"Unknown nan policy {policy!r}; expected one of {_NAN_POLICIES}.")
 
+    assert train.columns.is_unique and test.columns.is_unique, (
+        "Feature frames must have unique column names"
+    )
     assert "target" in train.columns, "Training frame must contain a 'target' column"
-    numeric = train.drop(columns="target").select_dtypes(include=[np.number])
-    if numeric.empty:
+    num_cols = list(train.drop(columns="target").select_dtypes(include=[np.number]).columns)
+    if not num_cols:
         return train, test
-    if policy == "median":
-        fill = numeric.median()
-    elif policy == "mean":
-        fill = numeric.mean()
-    else:  # "zero"
-        fill = pd.Series(0.0, index=numeric.columns)
-    fill = fill.fillna(0.0)
-    assert np.isfinite(fill.to_numpy(dtype=float)).all(), "Non-finite NaN fill values"
+    train_arr = train[num_cols].to_numpy(dtype=float, copy=True)
+    if policy == "zero":
+        fill_vals = np.zeros(len(num_cols), dtype=float)
+    else:
+        fill_vals = np.zeros(len(num_cols), dtype=float)
+        non_empty = ~np.isnan(train_arr).all(axis=0)
+        if non_empty.any():
+            if policy == "median":
+                fill_vals[non_empty] = np.nanmedian(train_arr[:, non_empty], axis=0)
+            else:  # "mean"
+                fill_vals[non_empty] = np.nanmean(train_arr[:, non_empty], axis=0)
+    assert np.isfinite(fill_vals).all(), "Non-finite NaN fill values"
 
-    num_cols = list(numeric.columns)
-    train = train.copy()
-    train[num_cols] = numeric.fillna(fill)
-    test = test.copy()
-    test_num = [c for c in num_cols if c in test.columns]
-    if test_num:
-        test[test_num] = test[test_num].fillna(fill[test_num])
+    def _fill_numeric(
+        frame: pd.DataFrame, cols: list[str], vals: np.ndarray, data: np.ndarray | None = None
+    ) -> pd.DataFrame:
+        if not cols:
+            return frame.copy()
+        arr = frame[cols].to_numpy(dtype=float, copy=True) if data is None else data
+        mask = np.isnan(arr)
+        if not mask.any():
+            return frame.copy()
+        np.copyto(arr, np.broadcast_to(vals, arr.shape), where=mask)
+        filled = pd.DataFrame(arr, index=frame.index, columns=cols)
+        col_set = set(cols)
+        other_cols = [c for c in frame.columns if c not in col_set]
+        if not other_cols:
+            return filled
+        return pd.concat([frame[other_cols], filled], axis=1)[frame.columns]
+
+    train = _fill_numeric(train, num_cols, fill_vals, data=train_arr)
+    test_idx = [i for i, c in enumerate(num_cols) if c in test.columns]
+    test_cols = [num_cols[i] for i in test_idx]
+    test = _fill_numeric(test, test_cols, fill_vals[test_idx])
     return train, test
 
 
@@ -1018,8 +1066,12 @@ def compute_predictions(
                         "inference_peak_memory_mb": None,
                         "memory_backend": mem_backend,
                         "memory_scope": "main_process_rss",
-                        "cpu_energy_scope": "node_cpu_package_0",
-                        "gpu_power_scope": "cuda_device_total",
+                        "cpu_energy_scope": "node_cpu_package_0" if _HAS_RAPL else None,
+                        "gpu_power_scope": (
+                            "cuda_device_total"
+                            if (run_device == "cuda" and _gpu_power_handle(os.getpid()) is not None)
+                            else None
+                        ),
                         "n_models_trained": None,
                         "n_base_models": None,
                         "ag_total_fit_time_s": None,
@@ -1078,67 +1130,71 @@ def compute_predictions(
                         unit_deadline = time.monotonic() + autogluon_time_limit
                         training_groups = None
                         data_train_fit, data_test_fit = data_train, data_test
-                        with _memory_tracker() as tm, _PowerTracker() as tp:
-                            with _time_budget(unit_deadline - time.monotonic()), _timed() as tt:
-                                if uses_inner_validation:
-                                    training_groups = benchmark.training_groups(key, data_train)
-                                    record["n_training_groups"] = (
-                                        None
-                                        if training_groups is None
-                                        else int(training_groups.nunique())
-                                    )
-                                    record["inner_validation_protocol"] = (
-                                        "biological_groups_v1"
-                                        if training_groups is not None
-                                        and training_groups.nunique() < len(data_train)
-                                        else "iid"
-                                    )
-                                else:
-                                    record["inner_validation_protocol"] = "none"
+                        with _time_budget(unit_deadline - time.monotonic()):
+                            if uses_inner_validation:
+                                training_groups = benchmark.training_groups(key, data_train)
+                                record["n_training_groups"] = (
+                                    None
+                                    if training_groups is None
+                                    else int(training_groups.nunique())
+                                )
+                                record["inner_validation_protocol"] = (
+                                    "biological_groups_v1"
+                                    if training_groups is not None
+                                    and training_groups.nunique() < len(data_train)
+                                    else "iid"
+                                )
+                            else:
+                                record["inner_validation_protocol"] = "none"
+                            if is_tuned:
+                                model = TunedModel(
+                                    model_key=model_name,
+                                    tuning=model_tuning[model_name],
+                                    nan_policy=nan_pol,
+                                    task_type=task_type,
+                                    time_limit=autogluon_time_limit,
+                                    num_cpus=num_cpus,
+                                    device=run_device,
+                                    random_state=seed,
+                                )
+                                record["tuning"] = model.tuning_record
+                            elif is_autogluon:
+                                assert autogluon_model_cls is not None
+                                model = autogluon_model_cls(
+                                    models=[model_name],
+                                    task_type=task_type,
+                                    autogluon_time_limit=autogluon_time_limit,
+                                    autogluon_presets=(
+                                        over["presets"] if "presets" in over else autogluon_presets
+                                    ),
+                                    autogluon_path=os.path.join(autogluon_path, key),
+                                    device=run_device,
+                                )
+                            else:
+                                factory = estimator_factory(parent)
+                                assert factory is not None, f"No estimator factory for {parent}"
+                                model = EstimatorModel(
+                                    factory,
+                                    task_type,
+                                    num_cpus=num_cpus,
+                                    device=run_device,
+                                    random_state=seed,
+                                    params=dict(spec.hyperparameters),
+                                    time_limit=autogluon_time_limit,
+                                )
+                                if hasattr(model, "prepare"):
+                                    model.prepare()
+                            if run_device == "cuda":
+                                _warmup_cuda()
+                            with _memory_tracker() as tm, _PowerTracker() as tp, _timed() as tt:
                                 # Per-model NaN policy: fit fill on this model's train, apply to test.
                                 if not is_tuned:
                                     data_train_fit, data_test_fit = _apply_nan_policy(
                                         data_train_fit, data_test, nan_pol
                                     )
-                                if is_tuned:
-                                    model = TunedModel(
-                                        model_key=model_name,
-                                        tuning=model_tuning[model_name],
-                                        nan_policy=nan_pol,
-                                        task_type=task_type,
-                                        time_limit=autogluon_time_limit,
-                                        num_cpus=num_cpus,
-                                        device=run_device,
-                                        random_state=seed,
-                                    )
-                                    record["tuning"] = model.tuning_record
-                                elif is_autogluon:
-                                    assert autogluon_model_cls is not None
-                                    model = autogluon_model_cls(
-                                        models=[model_name],
-                                        task_type=task_type,
-                                        autogluon_time_limit=autogluon_time_limit,
-                                        autogluon_presets=(
-                                            over["presets"]
-                                            if "presets" in over
-                                            else autogluon_presets
-                                        ),
-                                        autogluon_path=os.path.join(autogluon_path, key),
-                                        device=run_device,
-                                    )
-                                else:
-                                    factory = estimator_factory(parent)
-                                    assert factory is not None, f"No estimator factory for {parent}"
-                                    model = EstimatorModel(
-                                        factory,
-                                        task_type,
-                                        num_cpus=num_cpus,
-                                        device=run_device,
-                                        random_state=seed,
-                                        params=dict(spec.hyperparameters),
-                                        time_limit=autogluon_time_limit,
-                                    )
                                 model.fit(data_train_fit, groups=training_groups)
+                                if run_device == "cuda":
+                                    _cuda_sync()
                         if guarded_gpu:
                             assert_exclusive_from_environment()
                         record["train_time_s"] = round(tt[0], 3)
@@ -1169,6 +1225,8 @@ def compute_predictions(
                                             data_test_fit,
                                         )
                                     )
+                                if run_device == "cuda":
+                                    _cuda_sync()
                         record["inference_time_s"] = round(it[0], 3)
                         record["inference_peak_memory_mb"] = im.peak_mb
                         record["inference_batch_size"] = inference_batch_size

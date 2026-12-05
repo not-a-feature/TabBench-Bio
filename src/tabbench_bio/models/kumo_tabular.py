@@ -24,9 +24,9 @@ class _KumoEstimator:
         self._y_context = None
         self.classes_: np.ndarray | None = None
 
-    def fit(self, X, y):
-        if not self.regression:
-            self.classes_ = np.unique(y)
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
         self.model = sdm.models.KumoTabular(
             task=self.task, size="large", pretrained=False, device="meta"
         )
@@ -38,6 +38,16 @@ class _KumoEstimator:
         self.model.models[self.task].load_state_dict(
             torch.load(checkpoint, map_location=self.fit_device, weights_only=True), assign=True
         )
+        recipe = self.model.default_recipe()
+        recipe.features = sp.Sequential(
+            *(step for step in recipe.features if not isinstance(step, sp.SelectColumns))
+        )
+        self._recipe = recipe
+
+    def fit(self, X, y):
+        if not self.regression:
+            self.classes_ = np.unique(y)
+        self.prepare()
         self._stypes = sdm.infer_stypes(X)
         self._x_context = sdm.TableTensor.from_pandas(X, stypes=self._stypes, device="cpu")
         self._y_context = sdm.TableTensor.from_pandas(
@@ -45,11 +55,6 @@ class _KumoEstimator:
             stypes={"target": "numerical" if self.regression else "categorical"},
             device="cpu",
         )
-        recipe = self.model.default_recipe()
-        recipe.features = sp.Sequential(
-            *(step for step in recipe.features if not isinstance(step, sp.SelectColumns))
-        )
-        self._recipe = recipe
         return self
 
     def _infer(self, X):

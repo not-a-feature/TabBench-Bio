@@ -39,25 +39,19 @@ class _Predictor(LimiXPredictor):
 
 
 class _LimiX2Estimator:
-    def __init__(self, task: str, *, fit_device: str, num_cpus: int) -> None:
+    def __init__(self, task: str, *, fit_device: str, num_cpus: int, random_state: int) -> None:
         self.regression = task == "regression"
         self.fit_device = fit_device
         self.num_cpus = num_cpus
+        self.random_state = random_state
         self._train_X = None
         self._train_y = None
         self.model = None
         self.classes_: np.ndarray | None = None
 
-    def fit(self, X, y):
-        self._train_y = np.asarray(y).copy()
-        if not self.regression:
-            classes = np.unique(self._train_y)
-            if not 2 <= len(classes) <= 10:
-                raise ValueError(
-                    "LimiX-2 supports 2-10 classes; it does not merge or drop classes."
-                )
-            self.classes_ = classes
-        self._train_X = normalize_categoricals(X.copy())
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
         task = "reg" if self.regression else "cls"
         config = json.loads(
             files("ldm_limix.config").joinpath(f"{task}_default_noretrieval_v2.json").read_text()
@@ -78,8 +72,20 @@ class _LimiX2Estimator:
             use_data_cache=False,
             cache_dir=HF_HUB_CACHE + "/limix-preprocess",
             preprocess_num_jobs=self.num_cpus,
-            seed=0,
+            seed=self.random_state,
         )
+
+    def fit(self, X, y):
+        self._train_y = np.asarray(y).copy()
+        if not self.regression:
+            classes = np.unique(self._train_y)
+            if not 2 <= len(classes) <= 10:
+                raise ValueError(
+                    "LimiX-2 supports 2-10 classes; it does not merge or drop classes."
+                )
+            self.classes_ = classes
+        self._train_X = normalize_categoricals(X.copy())
+        self.prepare()
         return self
 
     def predict_proba(self, X):
@@ -118,4 +124,6 @@ def create_limix_2(
     assert task in ("classification", "regression"), f"Unsupported task: {task}"
     assert not params, f"LIMIX-2 does not accept parameters: {sorted(params)}"
     fit_device = torch_device(device, num_cpus, "LimiX-2")
-    return _LimiX2Estimator(task, fit_device=fit_device, num_cpus=num_cpus)
+    return _LimiX2Estimator(
+        task, fit_device=fit_device, num_cpus=num_cpus, random_state=random_state
+    )

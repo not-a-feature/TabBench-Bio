@@ -104,6 +104,11 @@ class EstimatorModel:
         self._classes: np.ndarray | None = None
         self._feature_columns: list | None = None
 
+    def prepare(self) -> None:
+        """Run optional one-time checkpoint loading before timed fitting."""
+        if hasattr(self.estimator, "prepare"):
+            self.estimator.prepare()
+
     def fit(self, data_train: pd.DataFrame, *, groups: pd.Series | None = None) -> "EstimatorModel":
         assert data_train.columns.is_unique, "Duplicate columns in training data"
         assert "target" in data_train.columns, "Training frame must contain a 'target' column"

@@ -134,8 +134,7 @@ function sameBudget(left, right) {
 
 function aboveRegularFeatureLimit(row, featureCap) {
   const limit = DATA.models[row.model_id]?.regular_max_features;
-  const cap = budgetValue(featureCap);
-  return limit !== null && limit !== undefined && cap !== null && cap > Number(limit);
+  return limit !== null && limit !== undefined && budgetSortValue(featureCap) > Number(limit);
 }
 
 function budgetSortValue(value) {
@@ -369,6 +368,11 @@ function renderReferencePodium() {
     .filter((row) => !EXCLUDED.has(row.model_id) && (SHOW_ALL_MODELS || row.model_id !== "AUTOGLUON") && !hasTrainingOverlap(row))
     .sort((a, b) => b.Elo - a.Elo)
     .slice(0, 3);
+  if (!leaders.length) {
+    byId("podium-list").innerHTML = "";
+    byId("podium-note").textContent = "No eligible reference leaders yet.";
+    return;
+  }
   const setting = `Macro-F1 Elo · ${leaders[0].cell_label} · ${number(leaders[0].n_targets)} targets`;
   byId("podium-list").innerHTML = leaders.map((row, index) => `
     <li class="podium-place podium-place-${index + 1}">
@@ -681,7 +685,7 @@ function initializeElo() {
   const domainSelect = byId("elo-domain");
   const capSelect = byId("elo-cap");
   const sampleSelect = byId("elo-samples");
-  const caps = [...new Set(DATA.cell_options.map((cell) => cell.feature_cap))].sort((a, b) => Number(a) - Number(b));
+  const caps = [...new Set(DATA.cell_options.map((cell) => cell.feature_cap))].sort((a, b) => budgetSortValue(a) - budgetSortValue(b));
   const reference = DATA.cell_options.find((cell) => cell.id === DATA.meta.reference_cell) || DATA.cell_options[0];
   setOptions(metricSelect, DATA.elo_metrics, "f1_macro", (metric) => ELO_METRICS[metric]);
   setOptions(domainSelect, DATA.domains, "all", domainLabel);
@@ -692,7 +696,7 @@ function initializeElo() {
     const samples = DATA.cell_options
       .filter((cell) => sameBudget(cell.feature_cap, cap))
       .map((cell) => cell.n_train)
-      .sort((a, b) => Number(a) - Number(b));
+      .sort((a, b) => budgetSortValue(a) - budgetSortValue(b));
     setOptions(sampleSelect, samples, preferred, sampleLabel);
   }
 
@@ -1018,7 +1022,11 @@ function renderBudget(prefix, force = false) {
     row.metric === "f1_macro" && row.domain === domain && cellIds.has(row.cell) && !EXCLUDED.has(row.model_id) && (SHOW_ALL_MODELS || row.model_id !== "AUTOGLUON")
   );
   rows = preferTunedRows(rows);
-  if (!rows.length) return;
+  if (!rows.length) {
+    Plotly.purge(byId(view.chart));
+    byId(view.note).textContent = `${domainDescription(domain)} · ${view.describe(control)} · No rated models are available for this budget selection.`;
+    return;
+  }
 
   // Use the 100-sample reference ranking for sample-budget curves; feature-budget
   // leaders use mean Elo across the budgets where each model is rated.
@@ -1031,6 +1039,11 @@ function renderBudget(prefix, force = false) {
   const topIds = ranked.sort((a, b) => b[1] - a[1]).slice(0, 6).map(([modelId]) => modelId);
   if (group === "top") rows = rows.filter((row) => topIds.includes(row.model_id));
   else if (group !== "all") rows = rows.filter((row) => DATA.models[row.model_id].category === group);
+  if (!rows.length) {
+    Plotly.purge(byId(view.chart));
+    byId(view.note).textContent = `${domainDescription(domain)} · ${view.describe(control)} · No rated models match the selected group filter.`;
+    return;
+  }
 
   const modelIds = [...new Set(rows.map((row) => row.model_id))]
     .sort((a, b) => {
@@ -1139,7 +1152,7 @@ function initializeCostView(prefix) {
   const capSelect = byId(`${prefix}-cap`);
   const sampleSelect = byId(`${prefix}-samples`);
   const reference = DATA.cell_options.find((cell) => cell.id === DATA.meta.reference_cell) || DATA.cell_options[0];
-  const caps = [...new Set(DATA.cell_options.map((cell) => cell.feature_cap))].sort((a, b) => Number(a) - Number(b));
+  const caps = [...new Set(DATA.cell_options.map((cell) => cell.feature_cap))].sort((a, b) => budgetSortValue(a) - budgetSortValue(b));
   setOptions(metricSelect, Object.keys(COST_METRICS), "elo", metric => COST_METRICS[metric].label);
 
   updateCostDomains(prefix, "all");
@@ -1150,7 +1163,7 @@ function initializeCostView(prefix) {
     const samples = DATA.cell_options
       .filter((cell) => sameBudget(cell.feature_cap, cap))
       .map((cell) => cell.n_train)
-      .sort((a, b) => Number(a) - Number(b));
+      .sort((a, b) => budgetSortValue(a) - budgetSortValue(b));
     setOptions(sampleSelect, samples, preferred, sampleLabel);
   }
 

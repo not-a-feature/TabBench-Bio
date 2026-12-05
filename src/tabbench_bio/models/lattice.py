@@ -32,5 +32,5 @@ def create_lattice(
         model_size="default",
         model_path=checkpoint,
         device=fit_device,
-        random_state=42,
+        random_state=random_state,
     )

@@ -260,10 +260,7 @@ def config_for_cell(
         # Sample axis: cap TRAINING rows (stratified, train-only). null = all rows.
         "train_subsample": n_train,
         "subsample": None,
-        # KNN's AutoGluon preprocessor drops every column carrying a NaN, which on the sparse
-        # metagenomic abundance matrices leaves it nothing to fit ("No valid features to train
-        # KNeighbors"); an explicit train-fitted median makes the unit measure the model.
-        "nan_policy": {"default": "native", "KNN": "median"},
+        "nan_policy": {"default": "native"},
         "exclude_keys": [],
         "exclude_datasets": [],
         "exclude_targets": [],

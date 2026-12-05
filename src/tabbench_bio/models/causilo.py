@@ -7,12 +7,12 @@ from tabbench_bio.models._tfm import torch_device
 
 
 class _Causilo15Estimator:
-    def __init__(self, task: str, *, fit_device: str) -> None:
+    def __init__(self, task: str, *, fit_device: str, random_state: int) -> None:
         self.regression = task == "regression"
         estimator = CausiloRegressor if self.regression else CausiloClassifier
         self.model = estimator(
             device=fit_device,
-            random_state=42,
+            random_state=random_state,
             use_kv_cache=False,
             retain_preprocessing=True,
             model_version="1.5",
@@ -48,4 +48,4 @@ def create_causilo_15(
     assert task in ("classification", "regression"), f"Unsupported task: {task}"
     assert not params, f"CAUSILO-1.5 does not accept parameters: {sorted(params)}"
     fit_device = torch_device(device, num_cpus, "Causilo 1.5")
-    return _Causilo15Estimator(task, fit_device=fit_device)
+    return _Causilo15Estimator(task, fit_device=fit_device, random_state=random_state)

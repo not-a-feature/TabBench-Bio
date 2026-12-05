@@ -101,7 +101,7 @@ def test_peer_environments_do_not_depend_on_autogluon():
     for path in (root / "environments").glob("*.txt"):
         content = path.read_text(encoding="utf-8").lower()
         if path.stem == "autogluon":
-            assert "requirements-autogluon-fork.txt" in content
+            assert "requirements-autogluon-fork.txt" not in content
             assert "autogluon" in content
         else:
             assert "autogluon" not in content, f"{path.name} must not depend on autogluon"

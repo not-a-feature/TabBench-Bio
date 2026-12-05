@@ -675,7 +675,7 @@ def test_seldon_040_uses_native_cache_options(monkeypatch):
     assert seen["mode"] == ("clf", "seldon")
     assert seen["options"]["query_chunk_size"] == 16
     assert seen["options"]["estimator_batch_size"] == 1
-    assert seen["options"]["max_cache_gb"] == 8.0
+    assert seen["options"]["max_cache_gb"] == 32.0
     assert not any(isinstance(s, FakeSelectColumns) for s in seen["recipe"].features())
     proba = clf.predict_proba(pd.DataFrame({"x": [4.0]}, index=["q0"]))
     assert proba.shape == (1, 2)
@@ -685,7 +685,7 @@ def test_seldon_040_uses_native_cache_options(monkeypatch):
     )
     reg.fit(pd.DataFrame({"x": [0.0, 1.0], "target": [10.0, 20.0]}))
     assert seen["mode"] == ("reg", "seldon-mini")
-    assert seen["options"]["max_cache_gb"] == 8.0
+    assert seen["options"]["max_cache_gb"] == 32.0
     pred = reg.predict(pd.DataFrame({"x": [2.0]}, index=["r0"]))
     assert pred.iloc[0] == pytest.approx(12.5)
 

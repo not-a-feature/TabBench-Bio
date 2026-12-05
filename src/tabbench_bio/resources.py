@@ -28,9 +28,6 @@ def init_workspace(destination: Path) -> None:
             for line in lines
         ]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    shutil.copy2(
-        source / "requirements-autogluon-fork.txt", destination / "requirements-autogluon-fork.txt"
-    )
     shutil.copy2(source / "benchmark_my_model/my_model.py", destination / "my_model.py")
     print(f"Workspace: {destination}")
     print(f'cd "{destination}"')

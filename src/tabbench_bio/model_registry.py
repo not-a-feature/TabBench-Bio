@@ -154,7 +154,6 @@ EXECUTION_REGISTRY = {
             "xgboost",
             "pytabkit",
             "tabpfn",
-            "tabpfn_extensions",
             "tabicl",
             "tabdpt",
             "torch",

@@ -53,6 +53,7 @@ dependencies = [
     # Data are fetched directly from the official TDC Harvard Dataverse files;
     # PyTDC is intentionally not required because its dependency stack is fragile.
     "rdkit>=2024.3",
+    "nvidia-ml-py>=12.0",
 ]
 
 [project.optional-dependencies]
@@ -61,28 +62,10 @@ tabpfn35 = [
     "torch==2.13.*",
     "tabpfn==10.3.0",
     "tabpfn-extensions>=0.4.0",
-    "nvidia-ml-py>=12.0",
 ]
 # Optional AutoML reference only (AUTOGLUON key). Peer models do not depend on AutoGluon.
 autogluon = [
-    "torch>=2.0,<3.0",
-    "autogluon.common>=1.5",
-    "autogluon.core>=1.5",
-    "autogluon.features>=1.5",
-    "autogluon.tabular>=1.5",
-    # Backends required by the pinned AutoGluon `extreme` zeroshot portfolio.
-    "catboost>=1.2,<1.3",
-    "lightgbm>=4.0",
-    "xgboost>=2.0,<3.2",
-    "pytabkit>=1.7.3",
-    "tabpfn>=8.0.3",
-    "tabpfn-extensions>=0.4.0",
-    "tabicl>=2.0,<2.1",
-    "tabdpt>=1.2,<1.3",
-    "loguru",
-    "einx",
-    "transformers",
-    "pynvml>=11.0",
+    "autogluon.tabular[tabarena]==1.6.3",
 ]
 # Peer model backends for the standard environment (no AutoGluon).
 models = [
@@ -99,7 +82,6 @@ models = [
 bio = []
 full = [
     "tabbench-bio[models]",
-    "pynvml>=11.0",
 ]
 dev = [
     "pytest>=7.0",

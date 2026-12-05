@@ -22,20 +22,25 @@ class _FullFeatureRecipe(SeldonRecipe):
 
 
 class _SeldonEstimator:
-    def __init__(self, task: str, *, checkpoint: str, fit_device: str) -> None:
+    def __init__(self, task: str, *, checkpoint: str, fit_device: str, random_state: int) -> None:
         self.regression = task == "regression"
         self.checkpoint = checkpoint
         self.fit_device = fit_device
+        self.random_state = random_state
         self.model = None
+        self._max_context_size = 0
         self.classes_: np.ndarray | None = None
 
-    def fit(self, X, y):
+    def prepare(self, *, max_context_size: int = 200_000) -> None:
+        if self.model is not None and self._max_context_size >= max_context_size:
+            return
         options = {
             "device": self.fit_device,
-            "max_context_size": max(200_000, len(X)),
+            "random_state": self.random_state,
+            "max_context_size": max_context_size,
             "query_chunk_size": 16,
             "estimator_batch_size": 1,
-            "max_cache_gb": 8.0,
+            "max_cache_gb": 32.0,
         }
         if self.regression:
             self.model = SeldonRegressor.from_pretrained(
@@ -53,6 +58,11 @@ class _SeldonEstimator:
             )
         recipe = self.model.estimator.recipe
         self.model.estimator.recipe = _FullFeatureRecipe(**vars(recipe))
+        self._max_context_size = max_context_size
+
+    def fit(self, X, y):
+        self.prepare(max_context_size=max(200_000, len(X)))
+        assert self.model is not None
         self.model.fit(X, y)
         if not self.regression:
             self.classes_ = np.asarray(self.model.classes_)
@@ -79,7 +89,9 @@ def create_seldon(
     assert task in ("classification", "regression"), f"Unsupported task: {task}"
     assert not params, f"SELDON does not accept parameters: {sorted(params)}"
     fit_device = torch_device(device, num_cpus, "Seldon")
-    return _SeldonEstimator(task, checkpoint="seldon", fit_device=fit_device)
+    return _SeldonEstimator(
+        task, checkpoint="seldon", fit_device=fit_device, random_state=random_state
+    )
 
 
 def create_seldon_mini(
@@ -94,4 +106,6 @@ def create_seldon_mini(
     assert task in ("classification", "regression"), f"Unsupported task: {task}"
     assert not params, f"SELDON-MINI does not accept parameters: {sorted(params)}"
     fit_device = torch_device(device, num_cpus, "Seldon-Mini")
-    return _SeldonEstimator(task, checkpoint="seldon-mini", fit_device=fit_device)
+    return _SeldonEstimator(
+        task, checkpoint="seldon-mini", fit_device=fit_device, random_state=random_state
+    )

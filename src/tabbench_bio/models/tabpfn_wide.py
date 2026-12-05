@@ -22,6 +22,7 @@ class _CloneableTabPFNWide(BaseEstimator, ClassifierMixin):
         features_per_group: int = 1,
         categorical_features_indices: list[int] | None = None,
         ignore_pretraining_limits: bool = True,
+        random_state: int = 0,
     ) -> None:
         self.model_name = model_name
         self.device = device
@@ -29,6 +30,7 @@ class _CloneableTabPFNWide(BaseEstimator, ClassifierMixin):
         self.features_per_group = features_per_group
         self.categorical_features_indices = categorical_features_indices
         self.ignore_pretraining_limits = ignore_pretraining_limits
+        self.random_state = random_state
 
     def fit(self, X, y):
         wide_clf = import_module("tabpfnwide.classifier").TabPFNWideClassifier
@@ -39,6 +41,7 @@ class _CloneableTabPFNWide(BaseEstimator, ClassifierMixin):
             features_per_group=self.features_per_group,
             categorical_features_indices=self.categorical_features_indices,
             ignore_pretraining_limits=self.ignore_pretraining_limits,
+            random_state=self.random_state,
         )
         self.model_.fit(X, y)
         self.classes_ = np.asarray(self.model_.classes_)
@@ -85,6 +88,7 @@ class _TabPFNWideEstimator:
             features_per_group=self.features_per_group,
             categorical_features_indices=cat_indices,
             ignore_pretraining_limits=True,
+            random_state=self.random_state,
         )
         self.model = wrap_many_class(
             base, len(np.unique(y)), max_classes=10, random_state=self.random_state
