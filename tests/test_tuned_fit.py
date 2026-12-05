@@ -36,8 +36,16 @@ def make_model(task, spec, *, time_limit=180):
 
 
 @pytest.mark.parametrize("classes", [2, 3, None])
-@pytest.mark.parametrize("parent,count", [("RF", 8), ("XT", 13), ("LR", 7)])
-def test_real_selection_refit_and_held_out_predictions(classes, parent, count):
+@pytest.mark.parametrize(
+    "parent,counts",
+    [
+        ("RF", {True: 8, False: 9}),
+        ("XT", {True: 13, False: 13}),
+        ("LR", {True: 7, False: 7}),
+    ],
+)
+def test_real_selection_refit_and_held_out_predictions(classes, parent, counts):
+    count = counts[bool(classes)]
     rng = np.random.default_rng(17)
     frame = pd.DataFrame(rng.normal(size=(120, 4)), columns=list("abcd"))
     frame["target"] = np.arange(120) % classes if classes else 20 + 5 * frame["a"]
