@@ -10,10 +10,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin
 
 import pandas as pd
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from tabbench_bio.bio.loaders.base import BioRawDataset
 from tabbench_bio.bio.loaders.tdc import prepare_tdc_table
@@ -43,11 +47,28 @@ ENDPOINTS: dict[str, ChemblEndpoint] = {
 }
 
 
+@cache
+def _session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update({"Accept": "application/json", "User-Agent": "tabbench-bio"})
+    session.mount(
+        "https://",
+        HTTPAdapter(
+            max_retries=Retry(
+                total=5,
+                connect=5,
+                read=5,
+                backoff_factor=2,
+                status_forcelist=(429, 500, 502, 503, 504),
+            )
+        ),
+    )
+    return session
+
+
 def _get_json(url: str, *, params: dict[str, object] | None = None) -> dict:
     """Fetch one JSON API response with normal HTTP validation."""
-    import requests
-
-    response = requests.get(url, params=params, timeout=60)
+    response = _session().get(url, params=params, timeout=60)
     response.raise_for_status()
     return response.json()
 
