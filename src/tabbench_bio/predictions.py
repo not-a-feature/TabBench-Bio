@@ -53,6 +53,10 @@ from tabbench_bio.model_registry import (
     canonical_model_key,
 )
 from tabbench_bio.models.estimator import EstimatorModel, estimator_factory, resolve_num_cpus
+from tabbench_bio.models.external_service import (
+    ExternalServiceUnavailableError,
+    ModelLimitError,
+)
 from tabbench_bio.models.tuned import TunedModel
 from tabbench_bio.resource_guard import check_reference_hardware
 from tabbench_bio.result_store import ResultRepository, StoredAttempt
@@ -710,7 +714,11 @@ def compute_predictions(
     if nan_policy:
         logger.info("NaN handling policy: %s", nan_policy)
 
+    unavailable_models: set[str] = set()
+
     for seed in seeds:
+        if all(model_name in unavailable_models for model_name in model_names):
+            break
         logger.info("--- Seed %s ---", seed)
         config["random_state"] = seed
         _set_global_seeds(seed)
@@ -746,8 +754,13 @@ def compute_predictions(
 
         # Keep DUMMY and every dependent model on the same shard for each split.
         for data_train, data_test, key, task_type in benchmark:
+            if all(model_name in unavailable_models for model_name in model_names):
+                break
             for model_name in model_names:
                 pbar.set_description(f"Seed {seed} | {key} | {model_name}")
+                if model_name in unavailable_models:
+                    pbar.update(1)
+                    continue
                 if model_name != "DUMMY":
                     dummy = repository.current(seed, key, "DUMMY")
                     assert dummy is not None, f"DUMMY must run first: {seed}/{key}"
@@ -828,6 +841,24 @@ def compute_predictions(
                     else model_name
                 )
                 spec = MODEL_REGISTRY[parent]
+                n_features = data_train.shape[1] - 1
+                if spec.hard_max_cells is not None:
+                    required_cells = max(len(data_train), len(data_test)) * n_features
+                    if required_cells > spec.hard_max_cells:
+                        record_skip(
+                            seed,
+                            key,
+                            model_name,
+                            len(data_train),
+                            len(data_test),
+                            "model_limit",
+                            f"{parent} supports at most {spec.hard_max_cells} cells; "
+                            f"split requires {required_cells}",
+                            required_cells=required_cells,
+                            hard_max_cells=spec.hard_max_cells,
+                        )
+                        pbar.update(1)
+                        continue
                 if task_type == TaskType.Classification and spec.max_classes is not None:
                     n_classes = pd.concat([data_train["target"], data_test["target"]]).nunique()
                     if n_classes > spec.max_classes:
@@ -896,7 +927,6 @@ def compute_predictions(
                 # on a unit already beyond this model's calibrated feature x row boundary.
                 # A saved pass remains authoritative, while --overwrite deliberately bypasses
                 # the prior so a changed implementation can probe and recalibrate it.
-                n_features = data_train.shape[1] - 1
                 memory_skip = _memory_prior_skip_details(
                     model_size_limits, model_name, len(data_train), n_features
                 )
@@ -942,6 +972,7 @@ def compute_predictions(
                 log_path = os.path.join(log_directory, "run.log")
                 y_pred = None
                 y_proba = None
+                leave_pending = False
                 is_autogluon = parent == "AUTOGLUON"
                 is_tuned = model_name in model_tuning
                 uses_inner_validation = is_tuned or spec.inner_validation
@@ -1150,17 +1181,45 @@ def compute_predictions(
                         record["inference_gpu_power_w"] = ip.gpu_mean_power_w
                         record["inference_gpu_energy_j"] = ip.gpu_energy_j
                         record["inference_cpu_energy_j"] = ip.cpu_energy_j
+                        post_stats = model.get_fit_stats()
+                        record.update(post_stats)
+                        if "inference_time_s" in post_stats:
+                            record["inference_time_per_sample_ms"] = round(
+                                post_stats["inference_time_s"] / len(data_test) * 1000, 4
+                            )
 
                     except (Exception, UnitTimeoutError) as e:
                         if isinstance(e, GpuContentionError):
                             raise
+                        if isinstance(e, ExternalServiceUnavailableError):
+                            logger.error(
+                                "External service unavailable for %s / %s; leaving split pending "
+                                "and halting %s for this run: %s",
+                                key,
+                                model_name,
+                                model_name,
+                                e,
+                            )
+                            unavailable_models.add(model_name)
+                            leave_pending = True
+                        elif isinstance(e, ModelLimitError):
+                            logger.info(
+                                "Skipping %s / %s (%s): %s",
+                                key,
+                                model_name,
+                                e.reason,
+                                e,
+                            )
+                            record["status"] = "skip"
+                            record["reason"] = e.reason
+                            record["error"] = str(e)
                         # AutoGluon's internal holdout split raises this when an
                         # already-non-empty training set collapses to nothing after its
                         # rare-class filtering — common on tiny subsample cells. It's a
                         # benign skip, not a failure: log one line (no traceback) so the
                         # logs aren't flooded. The pre-fit check at the top of the loop
                         # only catches splits that are empty before AutoGluon runs.
-                        if isinstance(e, ValueError) and "train set will be empty" in str(e):
+                        elif isinstance(e, ValueError) and "train set will be empty" in str(e):
                             logger.info(
                                 "Skipping %s / %s: empty split after AutoGluon class filtering.",
                                 key,
@@ -1193,6 +1252,14 @@ def compute_predictions(
 
                 if guarded_gpu:
                     assert_exclusive_from_environment()
+                if leave_pending:
+                    shutil.rmtree(log_directory)
+                    if is_autogluon and model is not None:
+                        _cleanup_model(model)
+                    del model
+                    gc.collect()
+                    pbar.update(1)
+                    continue
                 if model_name in model_tuning and record["status"] != "pass":
                     record["tuning"].update(status="failed", error=record["error"])
                     for candidate in record["tuning"]["candidates"]:

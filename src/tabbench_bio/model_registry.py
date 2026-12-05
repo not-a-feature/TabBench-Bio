@@ -127,6 +127,7 @@ EXECUTION_REGISTRY = {
         device="cpu",
         environment="tabpfn4api",
         estimator="tabbench_bio.models.tabpfn_v4_api:create_model",
+        required_packages=("tabpfn_client",),
         hard_max_cells=20_480_000_000,
     ),
     "TABPFN-V3.5": ExecutionSpec(

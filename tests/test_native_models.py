@@ -16,7 +16,12 @@ from tabbench_bio.dataset import TaskType
 from tabbench_bio.model_registry import MODEL_CATEGORY, MODEL_DISPLAY, MODEL_REGISTRY
 from tabbench_bio.models import baselines
 from tabbench_bio.models.estimator import EstimatorModel, estimator_factory, verify_estimator
+from tabbench_bio.models.external_service import (
+    ExternalServiceUnavailableError,
+    ModelLimitError,
+)
 from tabbench_bio.predictions import _apply_nan_policy
+from tabbench_bio.result_store import ResultRepository
 from tabbench_bio.tuning import selection_split
 
 
@@ -1315,3 +1320,259 @@ def test_zero_autogluon_imports_in_peer_codepaths():
     for key, spec in MODEL_REGISTRY.items():
         if key != "AUTOGLUON":
             assert spec.estimator is not None
+
+
+def _setup_prediction_run(monkeypatch, tmp_path, debug_config, key, frames):
+    class Benchmark:
+        _key_list = [name for name, _ in frames]
+        _task_type_list = [TaskType.Classification] * len(frames)
+
+        def __len__(self):
+            return len(frames)
+
+        def __iter__(self):
+            for name, (train, test) in frames:
+                yield train, test, name, TaskType.Classification
+
+    debug_config.update(
+        output_dir=str(tmp_path / "run"), models=["DUMMY", key], train_subsample=None
+    )
+    repository = ResultRepository(debug_config["output_dir"], debug_config)
+    for name, (_, test) in frames:
+        classes = sorted(test["target"].unique())
+        repository.write(
+            {
+                "dataset": name,
+                "model": "DUMMY",
+                "status": "pass",
+                "reason": "",
+                "task_type": "classification",
+            },
+            seed=0,
+            prediction=test[["target"]],
+            ground_truth=test[["target"]],
+            probability=pd.DataFrame(1.0 / len(classes), index=test.index, columns=classes),
+        )
+    monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
+    monkeypatch.setattr(predictions, "get_seeds", lambda config: [0])
+    monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)
+
+
+def test_external_service_unavailable_leaves_splits_pending_and_halts_model(
+    monkeypatch, tmp_path, debug_config
+):
+    train, test = _clf_data(n=20, n_classes=2, with_nan=False)
+    _setup_prediction_run(
+        monkeypatch,
+        tmp_path,
+        debug_config,
+        "TABPFN-V4-API",
+        [("ds_0", (train, test)), ("ds_1", (train, test))],
+    )
+    calls = []
+
+    class OutageEstimator:
+        def fit(self, X, y):
+            calls.append(len(X))
+            raise ExternalServiceUnavailableError("quota exhausted")
+
+    monkeypatch.setattr(
+        predictions, "estimator_factory", lambda key: lambda task, **kw: OutageEstimator()
+    )
+    predictions.compute_predictions(debug_config)
+    repo = ResultRepository(debug_config["output_dir"], debug_config)
+    assert repo.current(0, "ds_0", "TABPFN-V4-API") is None
+    assert repo.current(0, "ds_1", "TABPFN-V4-API") is None
+    assert len(calls) == 1
+
+
+def test_model_limit_error_and_hard_max_cells_record_design_skips(
+    monkeypatch, tmp_path, debug_config
+):
+    train, test = _clf_data(n=20, n_classes=2, with_nan=False)
+    _setup_prediction_run(
+        monkeypatch,
+        tmp_path,
+        debug_config,
+        "TABPFN-V4-API",
+        [("ds_cells", (train, test)), ("ds_classes", (train, test))],
+    )
+
+    class LimitEstimator:
+        def fit(self, X, y):
+            raise ModelLimitError("too many classes", reason="class_limit")
+
+    monkeypatch.setattr(
+        predictions, "estimator_factory", lambda key: lambda task, **kw: LimitEstimator()
+    )
+    predictions.compute_predictions(debug_config)
+    repo = ResultRepository(debug_config["output_dir"], debug_config)
+    assert (
+        repo.current(0, "ds_classes", "TABPFN-V4-API").status,
+        repo.current(0, "ds_classes", "TABPFN-V4-API").reason,
+    ) == ("skip", "class_limit")
+
+    # Pre-fit hard_max_cells skip before instantiating EstimatorModel.
+    orig_spec = MODEL_REGISTRY["TABPFN-V4-API"]
+    tight_spec = orig_spec.__class__(**{**orig_spec.__dict__, "hard_max_cells": 10})
+    monkeypatch.setitem(MODEL_REGISTRY, "TABPFN-V4-API", tight_spec)
+    _setup_prediction_run(
+        monkeypatch,
+        tmp_path / "hard",
+        debug_config,
+        "TABPFN-V4-API",
+        [("ds_big", (train, test))],
+    )
+    monkeypatch.setattr(
+        predictions,
+        "EstimatorModel",
+        lambda *a, **kw: pytest.fail("hard_max_cells must skip before EstimatorModel"),
+    )
+    predictions.compute_predictions(debug_config)
+    hard_repo = ResultRepository(debug_config["output_dir"], debug_config)
+    attempt = hard_repo.current(0, "ds_big", "TABPFN-V4-API")
+    assert (attempt.status, attempt.reason) == ("skip", "model_limit")
+
+
+def test_tabpfn_v4_api_preflight_error_mapping_and_fit_timing(monkeypatch, tmp_path):
+    assert MODEL_REGISTRY["TABPFN-V4-API"].required_packages == ("tabpfn_client",)
+    assert MODEL_REGISTRY["TABPFN-V4-API"].hard_max_cells == 20_480_000_000
+
+    fake_httpx = ModuleType("httpx")
+
+    class FakeTransportError(Exception):
+        pass
+
+    fake_httpx.TransportError = FakeTransportError
+
+    fake_errors = ModuleType("tabpfn_client.errors")
+    for name in (
+        "CappedRetryableServerError",
+        "EmptyResponseError",
+        "FitFailedError",
+        "FittedModelNotFoundError",
+        "PredictFailedError",
+        "PredictionGoneError",
+        "RetryableServerError",
+    ):
+        setattr(fake_errors, name, type(name, (Exception,), {}))
+
+    class FakeStreamedServerError(Exception):
+        def __init__(self, message: str, status_code: int):
+            super().__init__(message)
+            self.status_code = status_code
+
+    fake_errors.StreamedServerError = FakeStreamedServerError
+
+    fake_config = ModuleType("tabpfn_client.config")
+    fake_config.CONNECTION_ERROR = RuntimeError("Could not connect to server")
+
+    fake_client = ModuleType("tabpfn_client.client")
+
+    class FakeServiceClient:
+        token = None
+
+        @classmethod
+        def get_access_token(cls):
+            return cls.token
+
+    fake_client.ServiceClient = FakeServiceClient
+
+    fake_service = ModuleType("tabpfn_client.service_wrapper")
+
+    class FakeAuthClient:
+        CACHED_TOKEN_FILE = tmp_path / "missing_token"
+
+    fake_service.UserAuthenticationClient = FakeAuthClient
+
+    fit_calls = []
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, version, **kwargs):
+            assert version == "v4"
+            return cls()
+
+        def fit(self, X, y):
+            fit_calls.append(len(X))
+            self.classes_ = np.unique(y)
+            self._timings = {"fit": {"fit_s": 0.4}, "predict": None}
+            return self
+
+        def predict_proba(self, X):
+            self._timings = {"fit": {"fit_s": 0.4}, "predict": {"predict_s": 0.2}}
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def get_timings(self):
+            return self._timings
+
+    fake_pkg = ModuleType("tabpfn_client")
+    fake_pkg.TabPFNClassifier = FakeTabPFNClassifier
+    fake_pkg.TabPFNRegressor = FakeTabPFNClassifier
+
+    for name, mod in (
+        ("httpx", fake_httpx),
+        ("tabpfn_client", fake_pkg),
+        ("tabpfn_client.client", fake_client),
+        ("tabpfn_client.config", fake_config),
+        ("tabpfn_client.errors", fake_errors),
+        ("tabpfn_client.service_wrapper", fake_service),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.tabpfn_v4_api", raising=False)
+    monkeypatch.delenv("TABPFN_TOKEN", raising=False)
+    monkeypatch.delenv("TABBENCH_TABPFN4_CACHE", raising=False)
+
+    with pytest.raises(ExternalServiceUnavailableError, match="No TabPFN access token"):
+        verify_estimator("TABPFN-V4-API")
+
+    monkeypatch.setenv("TABPFN_TOKEN", "test-token")
+    verify_estimator("TABPFN-V4-API")
+
+    mod = importlib.import_module("tabbench_bio.models.tabpfn_v4_api")
+    for err in (
+        fake_config.CONNECTION_ERROR,
+        fake_errors.PredictFailedError("503"),
+        fake_errors.StreamedServerError("stream failed", 503),
+        TimeoutError("poll timed out"),
+        RuntimeError("No TabPFN access token found."),
+        RuntimeError("Download permanently failed: 503"),
+    ):
+        assert isinstance(mod._translate_sdk_error(err), ExternalServiceUnavailableError)
+
+    cls_err = mod._translate_sdk_error(
+        ValueError(
+            "Number of classes 12 exceeds the maximal number of 10 classes supported by TabPFN."
+        )
+    )
+    assert isinstance(cls_err, ModelLimitError) and cls_err.reason == "class_limit"
+    for msg in (
+        "The training upload has 99 cells, exceeding the maximum of 10.",
+        "Not even one test row fits in a predict call: too wide",
+    ):
+        lim_err = mod._translate_sdk_error(ValueError(msg))
+        assert isinstance(lim_err, ModelLimitError) and lim_err.reason == "model_limit"
+
+    train, test = _clf_data(n=20, n_classes=2, with_nan=False)
+    live = EstimatorModel(mod.create_model, TaskType.Classification, num_cpus=1)
+    live.fit(train)
+    assert len(fit_calls) == 1
+    assert "train_time_s" in live.get_fit_stats()
+    assert live.get_fit_stats()["api_timings"]["fit"] == {"fit_s": 0.4}
+    live.predict_proba(test)
+    assert live.get_fit_stats()["api_timings"]["predict"] == {"predict_s": 0.2}
+
+    monkeypatch.setenv("TABBENCH_TABPFN4_CACHE", str(tmp_path / "api_cache"))
+    cached_miss = EstimatorModel(mod.create_model, TaskType.Classification, num_cpus=1)
+    cached_miss.fit(train)
+    cached_miss.predict_proba(test)
+    assert len(fit_calls) == 2
+    assert "train_time_s" in cached_miss.get_fit_stats()
+    assert "inference_time_s" in cached_miss.get_fit_stats()
+
+    cached_hit = EstimatorModel(mod.create_model, TaskType.Classification, num_cpus=1)
+    cached_hit.fit(train)
+    cached_hit.predict_proba(test)
+    assert len(fit_calls) == 2
+    assert cached_hit.get_fit_stats()["reused_prediction"] is True
+    assert cached_hit.get_fit_stats()["train_time_s"] == cached_miss.get_fit_stats()["train_time_s"]

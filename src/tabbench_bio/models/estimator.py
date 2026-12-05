@@ -40,16 +40,20 @@ def estimator_factory(key: str):
 
 
 def verify_estimator(key: str) -> None:
-    """Verify that a registered model's factory and required backend packages import cleanly."""
+    """Verify that a registered model's factory, required packages, and credentials are ready."""
     canonical = canonical_model_key(key)
     assert canonical in MODEL_REGISTRY, f"Unknown model: {key}"
+    spec = MODEL_REGISTRY[canonical]
+    for package in spec.required_packages:
+        import_module(package)
     if canonical == "AUTOGLUON":
         assert import_module("tabbench_bio.model").AutoGluonModel is not None
     else:
         factory = estimator_factory(canonical)
         assert factory is not None, f"No estimator factory for {canonical}"
-    for package in MODEL_REGISTRY[canonical].required_packages:
-        import_module(package)
+        module = import_module(spec.estimator.split(":")[0])
+        if "verify_environment" in vars(module):
+            vars(module)["verify_environment"]()
 
 
 class EstimatorModel:
@@ -218,4 +222,6 @@ class EstimatorModel:
         return pd.Series(values, index=data_test.index, name="target")
 
     def get_fit_stats(self) -> dict:
+        if hasattr(self.estimator, "get_fit_stats"):
+            return dict(self.estimator.get_fit_stats())
         return {}
