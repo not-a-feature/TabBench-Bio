@@ -15,6 +15,7 @@ class ExecutionSpec:
     hyperparameters: tuple[tuple[str, object], ...] = ()
     inner_validation: bool = False
     required_packages: tuple[str, ...] = ()
+    hard_max_cells: int | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class ModelSpec:
     hyperparameters: tuple[tuple[str, object], ...] = ()
     inner_validation: bool = False
     required_packages: tuple[str, ...] = ()
+    hard_max_cells: int | None = None
 
 
 EXECUTION_REGISTRY = {
@@ -120,6 +122,12 @@ EXECUTION_REGISTRY = {
         device="gpu",
         environment="firepfn",
         estimator="tabbench_bio.models.firepfn:create_firepfn",
+    ),
+    "TABPFN-V4-API": ExecutionSpec(
+        device="cpu",
+        environment="tabpfn4api",
+        estimator="tabbench_bio.models.tabpfn_v4_api:create_model",
+        hard_max_cells=20_480_000_000,
     ),
     "TABPFN-V3.5": ExecutionSpec(
         device="gpu",

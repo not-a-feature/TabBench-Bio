@@ -53,6 +53,7 @@ CATEGORY_COLORS = {
     "Gradient Boosting": "#d97706",
     "Deep Learning": "#dc2626",
     "Tabular Foundation": "#7c3aed",
+    "External evaluation": "#7357a8",
     "AutoML": "#111827",
     "Baseline": "#9ca3af",
 }

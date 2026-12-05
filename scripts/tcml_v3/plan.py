@@ -33,6 +33,17 @@ def _load_roster_entries(repo_root: Path, grid: dict) -> list[dict]:
     assert isinstance(base_spec, str), "grid_sweep_all.json must reference a models JSON file"
     base_entries = json.loads((models_dir / base_spec).read_text(encoding="utf-8"))
     assert isinstance(base_entries, list) and base_entries
+    metadata = json.loads((models_dir / "model_metadata.json").read_text(encoding="utf-8"))
+    metadata_by_key = {row["key"]: row for row in metadata}
+
+    def _category(key: str) -> str:
+        row = metadata_by_key[key]
+        while "category" not in row:
+            row = metadata_by_key[row["base_model"]]
+        return row["category"]
+
+    external_keys = {key for key in metadata_by_key if _category(key) == "External evaluation"}
+    base_entries = [entry for entry in base_entries if entry["key"] not in external_keys]
 
     tuned_entries: list[dict] = []
     for path in sorted((models_dir / "models").glob("*_tuned.json")):

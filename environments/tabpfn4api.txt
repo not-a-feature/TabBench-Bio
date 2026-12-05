@@ -1,0 +1,3 @@
+# The client uploads the prepared training and held-out feature tables to Prior Labs.
+-e .[bio]
+tabpfn-client==0.11.2
