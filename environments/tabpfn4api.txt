@@ -1,0 +1,4 @@
+# The client uploads the prepared training and held-out feature tables to Prior Labs.
+-r ../requirements-autogluon-fork.txt
+-e .[bio,autogluon]
+tabpfn-client==0.11.2
