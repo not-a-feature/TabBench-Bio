@@ -15,7 +15,7 @@ import bz2
 import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -46,7 +46,8 @@ class MetagenomicsLoader:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         raw = self.cache_dir / "marker_presence.txt.bz2"
         if not raw.exists():
-            with urlopen(MARKER_URL, timeout=180) as response:
+            request = Request(MARKER_URL, headers={"User-Agent": "tabbench-bio"})
+            with urlopen(request, timeout=180) as response:
                 raw.write_bytes(response.read())
 
         metadata, markers, names = {}, [], []

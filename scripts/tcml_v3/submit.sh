@@ -46,8 +46,8 @@ done
 LOG_DIR="$RUN_ROOT/logs"
 
 if [[ "$RESUME" -eq 1 ]]; then
-    if [[ ! -f "$RUN_ROOT/control/jobs.json" || ! -f "$RUN_ROOT/results/split_manifest.json" || ! -f "$RUN_ROOT/control/smoke.ok" ]]; then
-        echo "--resume requires existing control/jobs.json, results/split_manifest.json, and control/smoke.ok under $RUN_ROOT" >&2
+    if [[ ! -f "$RUN_ROOT/control/jobs.json" ]]; then
+        echo "--resume requires an existing control/jobs.json under $RUN_ROOT (wait for or rerun tbb-v3-env first)" >&2
         exit 1
     fi
     read -r CPU_COUNT GPU_COUNT SAVED_VENV_ROOT < <(
@@ -60,6 +60,15 @@ if [[ "$RESUME" -eq 1 ]]; then
         exit 1
     fi
     VENV_ROOT="$SAVED_VENV_ROOT"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        python3 - "$RUN_ROOT/control/jobs.json" <<'PY'
+import json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+venv_root = pathlib.Path(plan["venv_root"])
+missing = [p for p in plan["environments"] if not (venv_root / p / "bin/python").is_file()]
+assert not missing, f"--resume requires completed environments in {venv_root}; missing: {missing}"
+PY
+    fi
 else
     VENV_ROOT="${VENV_ROOT:-$RUN_ROOT/.venvs}"
     read -r CPU_COUNT GPU_COUNT < <(python3 "$REPO_ROOT/scripts/tcml_v3/plan.py" --repo-root "$REPO_ROOT" --count-only)
@@ -226,6 +235,9 @@ PY
 }
 
 BASE_WORKER_DEP=""
+ENV_JOB=""
+PREP_JOB=""
+SMOKE_JOB=""
 
 if [[ "$RESUME" -eq 0 ]]; then
     ENV_JOB=$(submit \
@@ -240,6 +252,26 @@ if [[ "$RESUME" -eq 0 ]]; then
         --job-name=tbb-v3-prep \
         --dependency="afterok:${ENV_JOB}" \
         --kill-on-invalid-dep=yes \
+        --partition=day \
+        --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=24:00:00 \
+        --export="$EXPORT_VARS" \
+        --output="$LOG_DIR/tbb-v3-prep-%j.out" \
+        "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" prepare)
+
+    SMOKE_JOB=$(submit \
+        --job-name=tbb-v3-smoke \
+        --dependency="afterok:${PREP_JOB}" \
+        --kill-on-invalid-dep=yes \
+        --partition=day \
+        --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=01:00:00 \
+        --export="$EXPORT_VARS" \
+        --output="$LOG_DIR/tbb-v3-smoke-%j.out" \
+        "$REPO_ROOT/scripts/tcml_v3/worker.sbatch" smoke)
+
+    BASE_WORKER_DEP="afterok:${SMOKE_JOB}"
+elif [[ ! -f "$RUN_ROOT/results/split_manifest.json" || ! -f "$RUN_ROOT/control/smoke.ok" ]]; then
+    PREP_JOB=$(submit \
+        --job-name=tbb-v3-prep \
         --partition=day \
         --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=80G --time=24:00:00 \
         --export="$EXPORT_VARS" \
@@ -295,9 +327,13 @@ FINALIZE_JOB=$(submit \
 echo "Submitted TabBench-Bio v3.0 pipeline (resume=$RESUME):"
 echo "  RUN_ROOT:      $RUN_ROOT"
 echo "  VENV_ROOT:     $VENV_ROOT"
-if [[ "$RESUME" -eq 0 ]]; then
+if [[ -n "$ENV_JOB" ]]; then
     echo "  tbb-v3-env:    $ENV_JOB"
+fi
+if [[ -n "$PREP_JOB" ]]; then
     echo "  tbb-v3-prep:   $PREP_JOB"
+fi
+if [[ -n "$SMOKE_JOB" ]]; then
     echo "  tbb-v3-smoke:  $SMOKE_JOB"
 fi
 echo "  tbb-v3-cpu:    ${CPU_JOBS:-none} ($CPU_COUNT total)"

@@ -128,21 +128,22 @@ def cmd_prepare(plan: dict, threads: int) -> None:
         env=env,
         check=True,
     )
-    subprocess.run(
-        [
-            str(standard_py),
-            "-m",
-            "tabbench_bio.cli",
-            "results",
-            "freeze-splits",
-            "--results-dir",
-            plan["results_dir"],
-            "--folds",
-            str(plan["cv_folds"]),
-        ],
-        env=env,
-        check=True,
-    )
+    if not (Path(plan["results_dir"]) / "split_manifest.json").is_file():
+        subprocess.run(
+            [
+                str(standard_py),
+                "-m",
+                "tabbench_bio.cli",
+                "results",
+                "freeze-splits",
+                "--results-dir",
+                plan["results_dir"],
+                "--folds",
+                str(plan["cv_folds"]),
+            ],
+            env=env,
+            check=True,
+        )
     # Warm the freeze cell's _frozen_<digest> cache so parallel workers never race on index.json.
     subprocess.run(
         [

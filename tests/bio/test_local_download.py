@@ -4,6 +4,7 @@ import hashlib
 import io
 from dataclasses import replace
 from urllib.error import URLError
+from urllib.request import Request
 
 import pytest
 
@@ -34,8 +35,10 @@ def spec(monkeypatch, tmp_path):
 def test_download_then_reuse_without_network(spec, monkeypatch, tmp_path):
     calls = []
 
-    def download(url, timeout):
-        calls.append(url)
+    def download(request, timeout):
+        assert isinstance(request, Request)
+        assert request.get_header("User-agent") == "tabbench-bio"
+        calls.append(request.full_url)
         return io.BytesIO(TABLE)
 
     monkeypatch.setattr(io_utils, "urlopen", download)

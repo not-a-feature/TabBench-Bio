@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 from dataclasses import replace
+from urllib.request import Request
 
 import pandas as pd
 import pytest
@@ -84,8 +85,10 @@ def test_tdc_fetch_uses_registry_source_and_shared_cache(tmp_path, monkeypatch, 
     )
     calls = []
 
-    def download(url, timeout):
-        calls.append(url)
+    def download(request, timeout):
+        assert isinstance(request, Request)
+        assert request.get_header("User-agent") == "tabbench-bio"
+        calls.append(request.full_url)
         assert timeout == 180
         return io.BytesIO(payload)
 
