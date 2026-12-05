@@ -1,6 +1,7 @@
 """Focused tests for EstimatorModel, native baselines, MLP, and TFM factories."""
 
 import ast
+import importlib
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -8,6 +9,7 @@ from types import ModuleType
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.compose import TransformedTargetRegressor
 
 from tabbench_bio import predictions
 from tabbench_bio.dataset import TaskType
@@ -224,6 +226,208 @@ def test_estimator_model_reorders_permuted_classes():
     proba = model.predict_proba(pd.DataFrame({"x": [2.0]}, index=["q0"]))
     assert list(proba.columns) == ["alpha", "beta"]
     np.testing.assert_allclose(proba.to_numpy(), [[0.2, 0.8]])
+
+
+def test_estimator_model_passes_raw_regression_targets():
+    seen = {}
+
+    class RecordingRegressor:
+        def fit(self, X, y):
+            seen["y"] = y.to_numpy(dtype=float)
+            self._mean = float(seen["y"].mean())
+            return self
+
+        def predict(self, X):
+            return np.full(len(X), self._mean)
+
+    raw_y = np.array([10.0, 20.0, 500.0])
+    model = EstimatorModel(lambda *a, **kw: RecordingRegressor(), TaskType.Regression)
+    with pytest.raises(AssertionError, match="fitted before prediction"):
+        model.predict(pd.DataFrame({"x": [3.0]}))
+    with pytest.raises(AssertionError, match="Non-finite regression targets"):
+        model.fit(pd.DataFrame({"x": [0.0, 1.0], "target": [1.0, np.nan]}))
+    model.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": raw_y}))
+    np.testing.assert_allclose(seen["y"], raw_y)
+    pred = model.predict(pd.DataFrame({"x": [3.0]}, index=["q0"]))
+    assert pred.iloc[0] == pytest.approx(raw_y.mean())
+
+
+@pytest.mark.parametrize("key", ["RF", "XT"])
+@pytest.mark.parametrize(("offset", "scale"), [(0.0, 1e-9), (1e9, 1.0)])
+def test_tree_baselines_survive_extreme_regression_target_scales(key, offset, scale):
+    train_r, test_r = _reg_data(n=80, offset=offset, scale=scale, with_nan=False)
+    model = EstimatorModel(
+        estimator_factory(key),
+        TaskType.Regression,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+    )
+    model.fit(train_r)
+    pred = model.predict(test_r)
+    y_true = test_r["target"].to_numpy(dtype=float)
+    r2 = 1.0 - np.sum((y_true - pred.to_numpy()) ** 2) / np.sum((y_true - y_true.mean()) ** 2)
+    assert r2 > 0.5, f"{key} collapsed at offset={offset}, scale={scale}: r2={r2:.3f}"
+
+
+def test_xgb_regression_wraps_target_standardization(monkeypatch):
+    class FakeXGBRegressor:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    fake_xgb = ModuleType("xgboost")
+    fake_xgb.XGBRegressor = FakeXGBRegressor
+    monkeypatch.setitem(sys.modules, "xgboost", fake_xgb)
+
+    est = baselines.create_xgb(
+        "regression",
+        num_cpus=2,
+        device="cpu",
+        random_state=7,
+        params={},
+        time_limit=None,
+    )
+    assert isinstance(est, TransformedTargetRegressor)
+
+
+def test_mlp_regression_target_scaling_and_edge_cases():
+    pytest.importorskip("torch")
+    from tabbench_bio.models import mlp
+
+    unfitted = mlp.TabularMLP("regression", num_cpus=1, num_epochs=2)
+    with pytest.raises(AssertionError, match="fitted before prediction"):
+        unfitted.predict(pd.DataFrame({"x": [1.0]}))
+    with pytest.raises(AssertionError, match="Non-finite regression targets"):
+        unfitted.fit(pd.DataFrame({"x": [1.0, 2.0]}), pd.Series([1.0, np.nan]))
+
+    # Constant target and single-row target stay finite and predict the training value.
+    const_mlp = mlp.TabularMLP("regression", num_cpus=1, num_epochs=5, hidden_size=8, num_layers=1)
+    const_mlp.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0]}), pd.Series([42.0, 42.0, 42.0]))
+    const_pred = const_mlp.predict(pd.DataFrame({"x": [0.5, 1.5]}))
+    assert np.isfinite(const_pred).all()
+    assert np.allclose(const_pred, 42.0, atol=2.0)
+
+    one_mlp = mlp.TabularMLP("regression", num_cpus=1, num_epochs=2, hidden_size=8, num_layers=1)
+    one_mlp.fit(pd.DataFrame({"x": [1.0]}), pd.Series([1000.0]))
+    one_pred = one_mlp.predict(pd.DataFrame({"x": [1.0]}))
+    assert np.isfinite(one_pred).all()
+
+    # Large-scale linear target is invariant to affine rescaling of y.
+    train_unit, test_unit = _reg_data(n=80, offset=0.0, scale=1.0, with_nan=False)
+    train_big, test_big = _reg_data(n=80, offset=1e4, scale=1e3, with_nan=False)
+    mlp_params = {"num_epochs": 100, "hidden_size": 32, "num_layers": 2}
+    unit_mlp = EstimatorModel(
+        estimator_factory("NN_TORCH"),
+        TaskType.Regression,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+        params=mlp_params,
+    )
+    big_mlp = EstimatorModel(
+        estimator_factory("NN_TORCH"),
+        TaskType.Regression,
+        num_cpus=2,
+        device="cpu",
+        random_state=42,
+        params=mlp_params,
+    )
+    unit_mlp.fit(train_unit)
+    big_mlp.fit(train_big)
+    pred_unit = unit_mlp.predict(test_unit)
+    pred_big = big_mlp.predict(test_big)
+    np.testing.assert_allclose(pred_big.to_numpy(), pred_unit.to_numpy() * 1e3 + 1e4, rtol=1e-4)
+    y_true = test_big["target"].to_numpy(dtype=float)
+    r2 = 1.0 - np.sum((y_true - pred_big.to_numpy()) ** 2) / np.sum((y_true - y_true.mean()) ** 2)
+    assert r2 > 0.75
+
+
+def test_firepfn_wraps_dataframe_classifier_and_normalizes_nullable_numerics(monkeypatch, tmp_path):
+    seen = {}
+    ckpt = tmp_path / "fire-pfn.ckpt"
+    ckpt.write_bytes(b"fake-firepfn-weights")
+
+    class FakeFirePFNClassifier:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+    class FakeDataFrameClassifier:
+        def __init__(self, inner):
+            seen["wrapped"] = inner
+
+        def fit(self, X, y):
+            seen["fit_X"] = X.copy()
+            seen["fit_y"] = np.asarray(y)
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            seen["pred_X"] = X.copy()
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def predict(self, X):
+            return self.classes_[self.predict_proba(X).argmax(axis=1)]
+
+    fake_firepfn = ModuleType("firepfn")
+    fake_firepfn.FirePFNClassifier = FakeFirePFNClassifier
+    fake_encoding = ModuleType("firepfn.encoding")
+    fake_encoding.make_dataframe_classifier = lambda est: FakeDataFrameClassifier(est)
+    fake_hf = ModuleType("huggingface_hub")
+    fake_hf.hf_hub_download = lambda *a, **kw: str(ckpt)
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+
+    monkeypatch.setitem(sys.modules, "firepfn", fake_firepfn)
+    monkeypatch.setitem(sys.modules, "firepfn.encoding", fake_encoding)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.firepfn", raising=False)
+    monkeypatch.setenv("FIREPFN_MODEL_PATH", str(ckpt))
+
+    firepfn_mod = importlib.import_module("tabbench_bio.models.firepfn")
+    firepfn_mod._checkpoint.cache_clear()
+    monkeypatch.setattr(firepfn_mod, "sha256_file", lambda _p: firepfn_mod.CHECKPOINT_SHA256)
+
+    train = pd.DataFrame(
+        {
+            "num_na": pd.Series([1, pd.NA, 3, 4], dtype="Int64"),
+            "flt_na": pd.Series([1.5, 2.5, pd.NA, 4.5], dtype="Float64"),
+            "flag": pd.Series([True, False, pd.NA, True], dtype="boolean"),
+            "cat": pd.Series(["a", "b", pd.NA, "a"], dtype="string"),
+            "target": ["neg", "pos", "neg", "pos"],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "num_na": pd.Series([pd.NA, 2], dtype="Int64"),
+            "flt_na": pd.Series([3.5, pd.NA], dtype="Float64"),
+            "flag": pd.Series([False, pd.NA], dtype="boolean"),
+            "cat": pd.Series(["b", "c"], dtype="string"),
+        },
+        index=["q0", "q1"],
+    )
+
+    model = EstimatorModel(
+        firepfn_mod.create_firepfn,
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=13,
+    )
+    model.fit(train)
+    proba = model.predict_proba(test)
+    assert seen["init"]["random_state"] == 13
+    assert seen["fit_X"]["num_na"].dtype == np.float64
+    assert seen["fit_X"]["flt_na"].dtype == np.float64
+    assert np.isnan(seen["fit_X"]["num_na"].iloc[1])
+    assert str(seen["fit_X"]["flag"].dtype) == "boolean"
+    assert str(seen["fit_X"]["cat"].dtype) == "string"
+    assert seen["pred_X"]["num_na"].dtype == np.float64
+    assert list(proba.columns) == ["neg", "pos"]
+    assert proba.shape == (2, 2)
 
 
 def test_pytabkit_wrapper_handles_groups_continuous_nans_and_small_cells(monkeypatch):

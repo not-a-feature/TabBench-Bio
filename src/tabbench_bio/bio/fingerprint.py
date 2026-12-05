@@ -52,6 +52,4 @@ def spec_fingerprint(spec: BioDatasetSpec) -> str:
 def validate_cached_spec(raw: BioRawDataset, spec: BioDatasetSpec) -> None:
     assert raw.bio_id == spec.bio_id and (
         "spec_sha256" in raw.metadata and raw.metadata["spec_sha256"] == spec_fingerprint(spec)
-    ), (
-        f"{spec.bio_id}: stale dataset cache; refetch with force_refetch=True, or explicitly adopt an unversioned cache with cache-adopt"
-    )
+    ), f"{spec.bio_id}: stale dataset cache; refetch with force_refetch=True"

@@ -55,9 +55,8 @@ def verify_estimator(key: str) -> None:
 class EstimatorModel:
     """Single uniform runner for every native peer model.
 
-    Handles classification label encoding, regression target standardization,
-    explicit execution context forwarding, group propagation, and strict
-    prediction validation.
+    Handles classification label encoding, explicit execution context
+    forwarding, group propagation, and strict prediction validation.
     """
 
     def __init__(
@@ -99,8 +98,6 @@ class EstimatorModel:
         self._label_encoder: LabelEncoder | None = None
         self._class_order: np.ndarray | None = None
         self._classes: np.ndarray | None = None
-        self._target_mean: float | None = None
-        self._target_std: float | None = None
         self._feature_columns: list | None = None
 
     def fit(self, data_train: pd.DataFrame, *, groups: pd.Series | None = None) -> "EstimatorModel":
@@ -131,21 +128,7 @@ class EstimatorModel:
         else:
             values = data_train["target"].to_numpy(dtype=float)
             assert np.isfinite(values).all(), "Non-finite regression targets in training split"
-            if accepts_groups:
-                # Estimators with internal validation split (e.g., PyTabKit) standardize
-                # targets strictly on their inner training partition to avoid validation leakage.
-                self._target_mean = 0.0
-                self._target_std = 1.0
-                y_fit = pd.Series(values, index=data_train.index, name="target")
-            else:
-                self._target_mean = float(np.mean(values))
-                std = float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
-                self._target_std = std if std > 0.0 else 1.0
-                y_fit = pd.Series(
-                    (values - self._target_mean) / self._target_std,
-                    index=data_train.index,
-                    name="target",
-                )
+            y_fit = pd.Series(values, index=data_train.index, name="target")
 
         if groups is not None:
             assert accepts_groups, (
@@ -221,9 +204,6 @@ class EstimatorModel:
     def predict(self, data_test: pd.DataFrame) -> pd.Series:
         if self.classification:
             return self.predict_proba(data_test).idxmax(axis=1).rename("target")
-        assert self._target_mean is not None and self._target_std is not None, (
-            "Estimator must be fitted before prediction"
-        )
         X = self._features(data_test)
         raw_pred = self.estimator.predict(X)
         if isinstance(raw_pred, (pd.Series, pd.DataFrame)):
@@ -235,7 +215,6 @@ class EstimatorModel:
             values = values[:, 0]
         if values.shape != (len(data_test),) or not np.isfinite(values).all():
             raise ValueError("Invalid regression predictions")
-        values = values * self._target_std + self._target_mean
         return pd.Series(values, index=data_test.index, name="target")
 
     def get_fit_stats(self) -> dict:

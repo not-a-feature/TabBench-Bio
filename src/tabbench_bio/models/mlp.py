@@ -90,6 +90,8 @@ class TabularMLP:
         self._preprocessor: Pipeline | None = None
         self.network_: nn.Sequential | None = None
         self.classes_: np.ndarray | None = None
+        self._target_mean: float | None = None
+        self._target_std: float | None = None
 
     def fit(self, X: pd.DataFrame, y: pd.Series) -> "TabularMLP":
         fit_device = torch_device(self.device, self.num_cpus, "MLP")
@@ -144,7 +146,12 @@ class TabularMLP:
             y_tensor = torch.from_numpy(y_arr).to(dev)
             loss_fn: nn.Module = nn.CrossEntropyLoss()
         else:
-            y_arr = np.array(y, dtype=np.float32, copy=True)
+            raw_y = np.asarray(y, dtype=np.float64)
+            assert np.isfinite(raw_y).all(), "Non-finite regression targets in MLP training split"
+            self._target_mean = float(np.mean(raw_y))
+            std = float(np.std(raw_y, ddof=1)) if len(raw_y) > 1 else 0.0
+            self._target_std = std if std > 0.0 else 1.0
+            y_arr = ((raw_y - self._target_mean) / self._target_std).astype(np.float32)
             out_features = 1
             y_tensor = torch.from_numpy(y_arr).unsqueeze(1).to(dev)
             loss_fn = nn.MSELoss()
@@ -204,7 +211,11 @@ class TabularMLP:
         if self.classification:
             assert self.classes_ is not None
             return self.classes_[self.predict_proba(X).argmax(axis=1)]
-        return self._forward(X).squeeze(1).numpy()
+        assert self._target_mean is not None and self._target_std is not None, (
+            "TabularMLP must be fitted before prediction"
+        )
+        preds = self._forward(X).squeeze(1).numpy().astype(np.float64)
+        return preds * self._target_std + self._target_mean
 
 
 def create_mlp(

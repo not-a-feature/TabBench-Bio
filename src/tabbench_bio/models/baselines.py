@@ -7,7 +7,7 @@ from importlib import import_module
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
-from sklearn.compose import ColumnTransformer, make_column_selector
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_selector
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (
     ExtraTreesClassifier,
@@ -175,11 +175,12 @@ def create_rf(
 ):
     options = {"n_estimators": 300, "n_jobs": num_cpus, "random_state": random_state, **params}
     if task == "classification":
-        estimator = RandomForestClassifier(**options)
-    else:
-        assert task == "regression", f"Unsupported task: {task}"
-        estimator = RandomForestRegressor(**options)
-    return _encoded_pipeline(estimator)
+        return _encoded_pipeline(RandomForestClassifier(**options))
+    assert task == "regression", f"Unsupported task: {task}"
+    return TransformedTargetRegressor(
+        regressor=_encoded_pipeline(RandomForestRegressor(**options)),
+        transformer=StandardScaler(),
+    )
 
 
 def create_xt(
@@ -193,11 +194,12 @@ def create_xt(
 ):
     options = {"n_estimators": 300, "n_jobs": num_cpus, "random_state": random_state, **params}
     if task == "classification":
-        estimator = ExtraTreesClassifier(**options)
-    else:
-        assert task == "regression", f"Unsupported task: {task}"
-        estimator = ExtraTreesRegressor(**options)
-    return _encoded_pipeline(estimator)
+        return _encoded_pipeline(ExtraTreesClassifier(**options))
+    assert task == "regression", f"Unsupported task: {task}"
+    return TransformedTargetRegressor(
+        regressor=_encoded_pipeline(ExtraTreesRegressor(**options)),
+        transformer=StandardScaler(),
+    )
 
 
 class _CheckedXGB(BaseEstimator):
@@ -256,11 +258,16 @@ def create_xgb(
         **params,
     }
     if task == "classification":
-        estimator = xgboost.XGBClassifier(**options)
-    else:
-        assert task == "regression", f"Unsupported task: {task}"
-        estimator = xgboost.XGBRegressor(**options)
-    return _encoded_pipeline(_CheckedXGB(estimator, require_cuda=require_cuda))
+        return _encoded_pipeline(
+            _CheckedXGB(xgboost.XGBClassifier(**options), require_cuda=require_cuda)
+        )
+    assert task == "regression", f"Unsupported task: {task}"
+    return TransformedTargetRegressor(
+        regressor=_encoded_pipeline(
+            _CheckedXGB(xgboost.XGBRegressor(**options), require_cuda=require_cuda)
+        ),
+        transformer=StandardScaler(),
+    )
 
 
 class _PyTabKitEstimator:
