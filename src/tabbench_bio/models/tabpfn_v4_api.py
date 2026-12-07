@@ -135,7 +135,9 @@ class _HostedTabPFN4:
             "classification": TabPFNClassifier,
             "regression": TabPFNRegressor,
         }[self.task]
-        return estimator_class.create_default_for_version("v4", n_estimators=4, random_state=0)
+        return estimator_class.create_default_for_version(
+            "v4", n_estimators=4, random_state=0, ignore_pretraining_limits=True
+        )
 
     def fit(self, X, y):
         self.train = X.reset_index(drop=True)
