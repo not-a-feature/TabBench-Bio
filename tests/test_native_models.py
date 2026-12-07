@@ -758,74 +758,6 @@ def test_geneicl_110_selects_task_checkpoints_and_supports_many_classes(monkeypa
     assert reg.predict(pd.DataFrame({"x": [3.0]}, index=["r0"])).iloc[0] == pytest.approx(7.5)
 
 
-def test_limix_v200_uses_ldm_limix_and_train_only_categories(monkeypatch, tmp_path):
-    seen = {}
-
-    class FakeBasePredictor:
-        def __init__(self, **kwargs):
-            seen["init"] = kwargs
-
-        def predict(self, x_train, y_train, x_test, task_type):
-            self.classes = np.unique(y_train)
-            if task_type == "Regression":
-                return np.full(len(x_test), float(np.mean(y_train)))
-            return np.full((len(x_test), len(self.classes)), 1.0 / len(self.classes))
-
-    fake_ldm = ModuleType("ldm_limix")
-    fake_inf = ModuleType("ldm_limix.inference")
-    fake_v2 = ModuleType("ldm_limix.inference.v2_0")
-    fake_pred = ModuleType("ldm_limix.inference.v2_0.predictor")
-    fake_pred.LimiXPredictor = FakeBasePredictor
-    fake_hf = ModuleType("huggingface_hub")
-    fake_hf.hf_hub_download = lambda **kw: "LimiX-2.ckpt"
-    fake_hf_const = ModuleType("huggingface_hub.constants")
-    fake_hf_const.HF_HUB_CACHE = str(tmp_path)
-    fake_torch = ModuleType("torch")
-    fake_torch.device = lambda d: d
-    fake_torch.cuda = ModuleType("torch.cuda")
-    fake_torch.cuda.is_available = lambda: False
-    fake_torch.set_num_threads = lambda n: None
-
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    for name in ("cls_default_noretrieval_v2.json", "reg_default_noretrieval_v2.json"):
-        (cfg_dir / name).write_text('{"adaptive_svd": {"retry_on_cuda_resource_error": true}}')
-
-    monkeypatch.setitem(sys.modules, "ldm_limix", fake_ldm)
-    monkeypatch.setitem(sys.modules, "ldm_limix.inference", fake_inf)
-    monkeypatch.setitem(sys.modules, "ldm_limix.inference.v2_0", fake_v2)
-    monkeypatch.setitem(sys.modules, "ldm_limix.inference.v2_0.predictor", fake_pred)
-    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
-    monkeypatch.setitem(sys.modules, "huggingface_hub.constants", fake_hf_const)
-    monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
-    monkeypatch.delitem(sys.modules, "tabbench_bio.models.limix_2", raising=False)
-
-    limix_mod = importlib.import_module("tabbench_bio.models.limix_2")
-    monkeypatch.setattr(
-        limix_mod, "files", lambda pkg: cfg_dir if pkg == "ldm_limix.config" else None
-    )
-
-    predictor = object.__new__(limix_mod._Predictor)
-    frame = pd.DataFrame(
-        {
-            "cat": pd.Series(["a", "b", pd.NA, "unseen"], dtype="string"),
-            "flag": pd.Series([True, False, True, pd.NA], dtype="boolean"),
-            "num": [1.0, 2.0, 3.0, 4.0],
-        }
-    )
-    encoded = predictor.convert_category2num(frame, train_rows=3)
-    assert encoded.dtype == np.float64
-    assert np.isnan(encoded[2, 0]) and np.isnan(encoded[3, 0])
-    assert np.isnan(encoded[3, 1])
-
-    reg = EstimatorModel(limix_mod.create_limix_2, TaskType.Regression, num_cpus=2, device="cpu")
-    reg.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": [10.0, 20.0, 30.0]}))
-    assert seen["init"]["cache_dir"] == str(tmp_path) + "/limix-preprocess"
-    assert seen["init"]["inference_config"]["adaptive_svd"]["retry_on_cuda_resource_error"] is False
-    assert reg.predict(pd.DataFrame({"x": [3.0]}, index=["r0"])).iloc[0] == pytest.approx(20.0)
-
-
 def test_pytabkit_wrapper_handles_groups_continuous_nans_and_small_cells(monkeypatch):
     seen = {}
 
@@ -1491,6 +1423,7 @@ def test_tabpfn_v4_api_preflight_error_mapping_and_fit_timing(monkeypatch, tmp_p
         @classmethod
         def create_default_for_version(cls, version, **kwargs):
             assert version == "v4"
+            assert kwargs["ignore_pretraining_limits"] is True
             return cls()
 
         def fit(self, X, y):

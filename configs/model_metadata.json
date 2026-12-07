@@ -366,21 +366,6 @@
     "description": "Seldon-Mini is Neuralk-AI's compact tabular foundation model, pretrained only on synthetic tables, with 27.4M classification and 28.4M regression parameters. It uses labelled examples as context without updating its weights. This benchmark keeps its released four-member inference ensemble and lets the benchmark control feature and sample budgets. The released recipe normally selects at most 500 features; this benchmark removes that selection step and evaluates the full feature budget."
   },
   {
-    "key": "LIMIX-2",
-    "display": "LimiX2",
-    "category": "Tabular Foundation",
-    "max_features": null,
-    "supported_tasks": [
-      "classification",
-      "regression"
-    ],
-    "max_classes": 10,
-    "hidden": false,
-    "training_data_overlap": false,
-    "source_url": "https://github.com/limix-ldm-ai/LimiX",
-    "description": "LimiX-2 is pretrained on synthetic tables generated from causal models. It learns relationships between features and targets through masked prediction, then uses labelled rows as context to predict classes or numerical values in a new table."
-  },
-  {
     "key": "LATTICE",
     "display": "Lattice",
     "category": "Tabular Foundation",

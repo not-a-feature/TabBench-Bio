@@ -108,11 +108,6 @@ EXECUTION_REGISTRY = {
         environment="seldon",
         estimator="tabbench_bio.models.seldon:create_seldon_mini",
     ),
-    "LIMIX-2": ExecutionSpec(
-        device="gpu",
-        environment="limix2",
-        estimator="tabbench_bio.models.limix_2:create_limix_2",
-    ),
     "LATTICE": ExecutionSpec(
         device="gpu",
         environment="lattice",

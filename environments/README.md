@@ -19,7 +19,6 @@ live in `environments/<profile>.txt`, and its installed Python environment lives
 | `causilo15` | Causilo 1.5.1, with four estimators for classification and eight for regression |
 | `geneicl` | GeneICL 1.1.0, with its bundled task-specific seed-0 checkpoints |
 | `lightpfn` | LightPFN 1.5.1, with its pinned classification and regression checkpoints |
-| `limix2` | LimiX-2 V2.0.0 (`ldm-limix`), with its pinned source revision and PyTorch version |
 | `lattice` | Lattice v1.0.1 (`hachure-lattice`), with pinned source and checkpoint revisions |
 | `kumo` | Kumo Tabular Large, with `structured-data-models==0.3.0` and pinned checkpoint revision |
 | `seldon` | Seldon and Seldon-Mini, with `neuralk-oss==0.4.0` and pinned checkpoint revisions |
