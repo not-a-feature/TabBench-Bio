@@ -601,6 +601,149 @@ def test_kumo_large_uses_sdm_030_uncached_forward_and_strips_select_columns(monk
     pred = reg.predict(pd.DataFrame({"x": [3.0, 4.0]}, index=["r0", "r1"]))
     np.testing.assert_allclose(pred.to_numpy(), [15.0, 40.0])
 
+    med_clf = EstimatorModel(
+        kumo_mod.create_kumo_medium,
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=19,
+    )
+    med_clf.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]}))
+    assert seen["init"]["size"] == "medium"
+    assert seen["download"][-1] == {
+        "repo_id": "nvidia/Kumo-Tabular",
+        "filename": "medium/classifier.pt",
+        "revision": kumo_mod.CHECKPOINT_REVISION,
+    }
+
+
+def test_tabsil_1_5_iltm_and_lightpfn_2_adapters(monkeypatch):
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = ModuleType("torch.cuda")
+    fake_torch.cuda.is_available = lambda: False
+    fake_torch.set_num_threads = lambda n: None
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models._tfm", raising=False)
+
+    # 1. TabSil 1.5
+    tabsil_seen = {}
+
+    class FakeTabSil:
+        def __init__(self, ref, **kw):
+            tabsil_seen["ref"] = ref
+            tabsil_seen["kw"] = kw
+
+        def fit(self, X, y):
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def predict(self, X):
+            return np.full(len(X), 3.5)
+
+    fake_tabsil = ModuleType("tabsil")
+    fake_tabsil.TabSilClassifier = FakeTabSil
+    fake_tabsil.TabSilRegressor = FakeTabSil
+    monkeypatch.setitem(sys.modules, "tabsil", fake_tabsil)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.tabsil", raising=False)
+    tabsil_mod = importlib.import_module("tabbench_bio.models.tabsil")
+    monkeypatch.setattr(tabsil_mod, "version", lambda pkg: "0.2.3")
+    ts_clf = EstimatorModel(
+        tabsil_mod.create_tabsil_1_5,
+        TaskType.Classification,
+        num_cpus=2,
+        device="cpu",
+        random_state=7,
+    )
+    ts_clf.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]}))
+    assert tabsil_seen["ref"] == tabsil_mod.CHECKPOINT_REF
+    assert tabsil_seen["kw"] == {"device": "cpu", "random_state": 7}
+    assert ts_clf.predict_proba(pd.DataFrame({"x": [4.0]})).shape == (1, 2)
+
+    # 2. iLTM
+    iltm_seen = {}
+
+    class FakeILTM:
+        def __init__(self, **kw):
+            iltm_seen["kw"] = kw
+
+        def fit(self, X, y):
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def predict(self, X):
+            return np.full(len(X), 9.0)
+
+    fake_iltm = ModuleType("iltm")
+    fake_iltm.iLTMClassifier = FakeILTM
+    fake_iltm.iLTMRegressor = FakeILTM
+    fake_iltm_ckpt = ModuleType("iltm.model_checkpoints")
+    fake_iltm_ckpt.resolve_model_checkpoint = lambda name: iltm_seen.setdefault("resolved", name)
+    monkeypatch.setitem(sys.modules, "iltm", fake_iltm)
+    monkeypatch.setitem(sys.modules, "iltm.model_checkpoints", fake_iltm_ckpt)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.iltm", raising=False)
+    iltm_mod = importlib.import_module("tabbench_bio.models.iltm")
+    monkeypatch.setattr(iltm_mod, "version", lambda pkg: "0.1.8")
+    il_reg = EstimatorModel(
+        iltm_mod.create_iltm, TaskType.Regression, num_cpus=4, device="cpu", random_state=13
+    )
+    il_reg.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0], "target": [1.0, 2.0, 3.0]}))
+    assert iltm_seen["resolved"] == "xgbrconcat"
+    assert iltm_seen["kw"] == {
+        "device": "cpu",
+        "seed": 13,
+        "n_jobs": 4,
+        "checkpoint": "xgbrconcat",
+    }
+    assert il_reg.predict(pd.DataFrame({"x": [4.0]})).iloc[0] == pytest.approx(9.0)
+
+    # 3. LightPFN 2
+    lpfn2_seen = {}
+
+    class FakeLightPFN2:
+        def __init__(self, **kw):
+            lpfn2_seen["kw"] = kw
+
+        def fit(self, X, y):
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict_proba(self, X):
+            return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+        def predict(self, X):
+            return np.full(len(X), 2.5)
+
+    fake_lpfn = ModuleType("lightpfn")
+    fake_lpfn.LightPFNClassifier = FakeLightPFN2
+    fake_lpfn.LightPFNRegressor = FakeLightPFN2
+    monkeypatch.setitem(sys.modules, "lightpfn", fake_lpfn)
+    monkeypatch.delitem(sys.modules, "tabbench_bio.models.lightpfn_2", raising=False)
+    lpfn2_mod = importlib.import_module("tabbench_bio.models.lightpfn_2")
+    monkeypatch.setattr(lpfn2_mod, "version", lambda pkg: "2.0.1")
+    lp2_clf = EstimatorModel(
+        lpfn2_mod.create_lightpfn_2,
+        TaskType.Classification,
+        num_cpus=3,
+        device="cpu",
+        random_state=5,
+    )
+    lp2_clf.fit(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0], "target": ["a", "b", "a", "b"]}))
+    assert lpfn2_seen["kw"] == {
+        "device": "cpu",
+        "n_threads": 3,
+        "random_state": 5,
+        "max_features": None,
+        "repo_id": "ueuegio/LightPFN",
+        "revision": lpfn2_mod.CHECKPOINT_REVISION,
+    }
+    assert lp2_clf.predict_proba(pd.DataFrame({"x": [4.0]})).shape == (1, 2)
+
 
 def test_seldon_040_uses_native_cache_options(monkeypatch):
     seen = {}

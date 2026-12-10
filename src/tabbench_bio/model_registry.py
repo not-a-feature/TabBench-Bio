@@ -93,10 +93,30 @@ EXECUTION_REGISTRY = {
         environment="lightpfn",
         estimator="tabbench_bio.models.lightpfn:create_lightpfn",
     ),
+    "LIGHTPFN-2": ExecutionSpec(
+        device="gpu",
+        environment="lightpfn2",
+        estimator="tabbench_bio.models.lightpfn_2:create_lightpfn_2",
+    ),
+    "KUMO-TABULAR-MEDIUM": ExecutionSpec(
+        device="gpu",
+        environment="kumo",
+        estimator="tabbench_bio.models.kumo_tabular:create_kumo_medium",
+    ),
     "KUMO-TABULAR-LARGE": ExecutionSpec(
         device="gpu",
         environment="kumo",
         estimator="tabbench_bio.models.kumo_tabular:create_kumo_large",
+    ),
+    "TABSIL-1.5": ExecutionSpec(
+        device="gpu",
+        environment="tabsil",
+        estimator="tabbench_bio.models.tabsil:create_tabsil_1_5",
+    ),
+    "ILTM": ExecutionSpec(
+        device="gpu",
+        environment="iltm",
+        estimator="tabbench_bio.models.iltm:create_iltm",
     ),
     "SELDON": ExecutionSpec(
         device="gpu",

@@ -1,4 +1,4 @@
-"""Native estimator factory for Kumo Tabular Large (sdm 0.3.0, uncached sequential ICL)."""
+"""Native estimator factories for Kumo Tabular Medium and Large (sdm 0.3.0, uncached sequential ICL)."""
 
 import numpy as np
 import sdm
@@ -12,8 +12,10 @@ CHECKPOINT_REVISION = "b2f5a9d6404e3574df6c30cc6ae66a30b8e4f06f"  # nvidia/Kumo-
 
 
 class _KumoEstimator:
-    def __init__(self, task: str, *, fit_device: str, random_state: int) -> None:
+    def __init__(self, task: str, *, size: str, fit_device: str, random_state: int) -> None:
+        assert size in ("medium", "large"), f"Unsupported Kumo size: {size}"
         self.task = task
+        self.size = size
         self.regression = task == "regression"
         self.fit_device = fit_device
         self.random_state = random_state
@@ -28,11 +30,11 @@ class _KumoEstimator:
         if self.model is not None:
             return
         self.model = sdm.models.KumoTabular(
-            task=self.task, size="large", pretrained=False, device="meta"
+            task=self.task, size=self.size, pretrained=False, device="meta"
         )
         checkpoint = hf_hub_download(
             repo_id="nvidia/Kumo-Tabular",
-            filename=f"large/{'regressor' if self.regression else 'classifier'}.pt",
+            filename=f"{self.size}/{'regressor' if self.regression else 'classifier'}.pt",
             revision=CHECKPOINT_REVISION,
         )
         self.model.models[self.task].load_state_dict(
@@ -104,6 +106,21 @@ class _KumoEstimator:
         return output.numerical[..., order].float().cpu().numpy()
 
 
+def create_kumo_medium(
+    task: str,
+    *,
+    num_cpus: int,
+    device: str,
+    random_state: int,
+    params: dict,
+    time_limit: float | None,
+) -> _KumoEstimator:
+    assert task in ("classification", "regression"), f"Unsupported task: {task}"
+    assert not params, f"KUMO-TABULAR-MEDIUM does not accept parameters: {sorted(params)}"
+    fit_device = torch_device(device, num_cpus, "Kumo")
+    return _KumoEstimator(task, size="medium", fit_device=fit_device, random_state=random_state)
+
+
 def create_kumo_large(
     task: str,
     *,
@@ -116,4 +133,4 @@ def create_kumo_large(
     assert task in ("classification", "regression"), f"Unsupported task: {task}"
     assert not params, f"KUMO-TABULAR-LARGE does not accept parameters: {sorted(params)}"
     fit_device = torch_device(device, num_cpus, "Kumo")
-    return _KumoEstimator(task, fit_device=fit_device, random_state=random_state)
+    return _KumoEstimator(task, size="large", fit_device=fit_device, random_state=random_state)

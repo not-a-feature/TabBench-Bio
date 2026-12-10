@@ -40,10 +40,16 @@
     "key": "LIGHTPFN"
   },
   {
+    "key": "LIGHTPFN-2"
+  },
+  {
     "key": "FTFM"
   },
   {
     "key": "CAUSILO-1.5"
+  },
+  {
+    "key": "KUMO-TABULAR-MEDIUM"
   },
   {
     "key": "KUMO-TABULAR-LARGE"
@@ -56,6 +62,12 @@
   },
   {
     "key": "LATTICE"
+  },
+  {
+    "key": "TABSIL-1.5"
+  },
+  {
+    "key": "ILTM"
   },
   {
     "key": "FIREPFN"

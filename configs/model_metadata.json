@@ -291,6 +291,21 @@
     "description": "LightPFN is a compact transformer pretrained only on synthetic tables, with separate classification and regression checkpoints under five million parameters. It uses labelled training rows as context without updating its weights. The benchmark uses four-member classification and two-member regression ensembles. Classification supports up to 10 classes."
   },
   {
+    "key": "LIGHTPFN-2",
+    "display": "LightPFN 2",
+    "category": "Tabular Foundation",
+    "max_features": 500,
+    "supported_tasks": [
+      "classification",
+      "regression"
+    ],
+    "max_classes": null,
+    "hidden": false,
+    "training_data_overlap": false,
+    "source_url": "https://github.com/GioOtto/LightPFN",
+    "description": "LightPFN 2 is a tabular foundation model pretrained only on synthetic data using hub-and-spoke in-context learning, with separate ~27.5M classification and ~27.7M regression checkpoints. This benchmark uses its released eight-member ensembles and disables its built-in 500-feature univariate screen (max_features=None) so the benchmark controls feature budgets."
+  },
+  {
     "key": "GENEICL",
     "display": "GeneICL",
     "category": "Tabular Foundation",
@@ -317,8 +332,8 @@
     "max_classes": null,
     "hidden": true,
     "training_data_overlap": false,
-    "source_url": "https://github.com/NVIDIA/structured-data-models",
-    "description": "Kumo Tabular, by NVIDIA, learns from synthetic tables before it is applied to a new dataset. It builds representations of columns and rows, then uses labelled examples as context for classification or regression; this benchmark uses the medium-sized model. The released default recipe selects at most 500 features; this benchmark removes that selection step and evaluates the full feature budget."
+    "source_url": "https://huggingface.co/nvidia/Kumo-Tabular",
+    "description": "Kumo Tabular Medium is the released medium tabular foundation model from NVIDIA for classification and regression. It uses labelled training rows as context without updating its weights. This benchmark uses its eight-member ensemble, processes members sequentially, and lets the benchmark control feature and sample budgets. The released default recipe selects at most 500 features; this benchmark removes that selection step and evaluates the full feature budget."
   },
   {
     "key": "KUMO-TABULAR-LARGE",
@@ -379,6 +394,36 @@
     "training_data_overlap": false,
     "source_url": "https://huggingface.co/hachure-ai/Lattice",
     "description": "Lattice is a tabular foundation model pretrained on synthetic tables. It uses labelled training rows as context for classification and regression without updating its weights. The released eight-member ensemble uses up to 500 processed columns per member for classification and 1,000 for regression."
+  },
+  {
+    "key": "TABSIL-1.5",
+    "display": "TabSil 1.5",
+    "category": "Tabular Foundation",
+    "max_features": null,
+    "supported_tasks": [
+      "classification",
+      "regression"
+    ],
+    "max_classes": 160,
+    "hidden": false,
+    "training_data_overlap": false,
+    "source_url": "https://huggingface.co/aiden-jeon/tabsil-1-5",
+    "description": "TabSil 1.5 is a 221.5M-parameter tabular foundation model pretrained only on synthetic tables, using one shared checkpoint for both classification and regression via in-context learning. Its released eight-member ensemble uses balanced 768-column subsampling per member on wide tables and a retrieval decoder supporting up to 160 classes."
+  },
+  {
+    "key": "ILTM",
+    "display": "iLTM",
+    "category": "Tabular Foundation",
+    "max_features": null,
+    "supported_tasks": [
+      "classification",
+      "regression"
+    ],
+    "max_classes": 100,
+    "hidden": false,
+    "training_data_overlap": false,
+    "source_url": "https://github.com/AI-sandbox/iLtm",
+    "description": "iLTM (Integrated Large Tabular Model) unifies tree-derived embeddings, dimensionality-agnostic representations, meta-trained hypernetworks, MLPs, and retrieval in a single tabular foundation model. This benchmark evaluates the released default xgbrconcat checkpoint with its eight-member ensemble and finetuning defaults."
   },
   {
     "key": "REALTABPFN-V2",
