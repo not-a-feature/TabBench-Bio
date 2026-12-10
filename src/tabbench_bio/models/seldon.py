@@ -40,7 +40,7 @@ class _SeldonEstimator:
             "max_context_size": max_context_size,
             "query_chunk_size": 16,
             "estimator_batch_size": 1,
-            "max_cache_gb": 32.0,
+            "max_cache_gb": 0.0,
         }
         if self.regression:
             self.model = SeldonRegressor.from_pretrained(

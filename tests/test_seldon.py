@@ -140,7 +140,7 @@ def test_regression_matches_released_cache(local_weights, factory, ckpt, budget_
     train["target"] = y
     model = EstimatorModel(factory, TaskType.Regression, num_cpus=1, device="cpu")
     model.fit(train)
-    assert model.estimator.model.estimator.max_cache_gb == 8.0
+    assert model.estimator.model.estimator.max_cache_gb == 0.0
     assert model.estimator.model.estimator.query_chunk_size == 16
     assert model.estimator.model.estimator_batch_size == 1
     reference.fit(X.iloc[:28], y)
