@@ -60,7 +60,11 @@ def test_download_works_without_requests(tmp_path, monkeypatch):
         "tabbench_bio.bio.loaders.metagenomics.urlopen", return_value=BytesIO(payload)
     ) as download:
         raw = loader.fetch(get_spec("gut-cirrhosis"))
-    download.assert_called_once_with(MARKER_URL, timeout=180)
+    download.assert_called_once()
+    request = download.call_args.args[0]
+    assert request.full_url == MARKER_URL
+    assert request.get_header("User-agent") == "tabbench-bio"
+    assert download.call_args.kwargs == {"timeout": 180}
     assert path.read_bytes() == payload
     assert raw.X.shape == (232, 3)
 

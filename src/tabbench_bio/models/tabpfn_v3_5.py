@@ -1,84 +1,75 @@
-"""AutoGluon adapter for the standard TabPFN-3.5 checkpoint."""
+"""Native estimator factory for the standard TabPFN-3.5 checkpoint."""
 
-from __future__ import annotations
+from importlib import import_module
 
-import logging
-from typing import TYPE_CHECKING
+import numpy as np
 
-from autogluon.tabular.models.tabpfnv2.tabpfnv2_5_model import TabPFNModel
-
-if TYPE_CHECKING:
-    import pandas as pd
-
-logger = logging.getLogger(__name__)
+from tabbench_bio.models._tfm import CategoricalEncoder, torch_device, wrap_many_class
 
 
-def _estimator(problem_type: str, device: str, categorical_features_indices: list[int] | None):
-    from tabpfn import TabPFNClassifier, TabPFNRegressor
-    from tabpfn.constants import ModelVersion
-
-    estimator = TabPFNRegressor if problem_type == "regression" else TabPFNClassifier
+def _estimator(
+    task: str,
+    device: str,
+    categorical_features_indices: list[int] | None,
+    random_state: int = 0,
+):
+    tabpfn = import_module("tabpfn")
+    model_version = import_module("tabpfn.constants").ModelVersion
+    estimator = tabpfn.TabPFNRegressor if task == "regression" else tabpfn.TabPFNClassifier
     return estimator.create_default_for_version(
-        ModelVersion.V3_5,
+        model_version.V3_5,
         device=device,
         n_estimators=8,
         categorical_features_indices=categorical_features_indices,
         ignore_pretraining_limits=True,
-        random_state=0,
+        random_state=random_state,
     )
 
 
-class TabPFNV35Model(TabPFNModel):
-    """Select TabPFN-3.5 explicitly for classification and regression."""
+class _TabPFNV35Estimator:
+    def __init__(self, task: str, *, fit_device: str, random_state: int) -> None:
+        self.task = task
+        self.regression = task == "regression"
+        self.fit_device = fit_device
+        self.random_state = random_state
+        self._encoder = CategoricalEncoder()
+        self.model = None
+        self.classes_: np.ndarray | None = None
 
-    ag_key = "TABPFN-V3.5"
-    ag_name = "TabPFNV35"
-    _default_auxiliary_params_extra = {"max_features": 20_000, "max_classes": None}
+    def fit(self, X, y):
+        X_enc = self._encoder.fit_transform(X)
+        cat_indices = self._encoder.cat_indices_ or None
+        model = _estimator(self.task, self.fit_device, cat_indices, self.random_state)
+        if not self.regression:
+            model = wrap_many_class(
+                model, len(np.unique(y)), max_classes=10, random_state=self.random_state
+            )
+        model.fit(X_enc, y)
+        self.model = model
+        if not self.regression:
+            self.classes_ = np.asarray(self.model.classes_)
+        return self
 
-    def _fit(
-        self,
-        X: pd.DataFrame,
-        y: pd.Series,
-        num_cpus: int = 1,
-        num_gpus: int = 0,
-        time_limit: float | None = None,
-        verbosity: int = 2,
-        **kwargs,
-    ) -> None:
-        import torch
+    def predict(self, X):
+        assert self.model is not None
+        return self.model.predict(self._encoder.transform(X))
 
-        if num_gpus and not torch.cuda.is_available():
-            raise RuntimeError("TabPFN-3.5 requested a GPU, but CUDA is unavailable.")
-        self._fit_device = "cuda" if num_gpus else "cpu"
-        X = self.preprocess(X, y=y, is_train=True)
-        self.model = _estimator(self.problem_type, self._fit_device, self._cat_indices)
-        if self.problem_type != "regression" and self.num_classes > 10:
-            from tabpfn_extensions.many_class import ManyClassClassifier
+    def predict_proba(self, X):
+        assert not self.regression and self.model is not None
+        return self.model.predict_proba(self._encoder.transform(X))
 
-            self.model = ManyClassClassifier(estimator=self.model, alphabet_size=10, random_state=0)
-        self.model.fit(X, y)
 
-    def get_device(self) -> str:
-        return self._fit_device
-
-    def _set_device(self, device: str) -> None:
-        if self.problem_type != "regression" and self.num_classes > 10:
-            # ECOC fits fresh clones during prediction rather than retaining GPU models.
-            self.model.estimator.set_params(device=device)
-        else:
-            self.model.to(device)
-        self._fit_device = device
-
-    def _set_default_params(self) -> None:
-        pass
-
-    @classmethod
-    def supported_problem_types(cls) -> list[str]:
-        return ["binary", "multiclass", "regression"]
-
-    @staticmethod
-    def extra_checkpoints_for_tuning(problem_type: str) -> list[str]:
-        return []
-
-    def _log_license(self, device: str) -> None:
-        logger.log(20, "\tBuilt with TabPFN-3.5 (TabPFN-3.5 License v1.0, non-commercial)")
+def create_tabpfn_v3_5(
+    task: str,
+    *,
+    num_cpus: int,
+    device: str,
+    random_state: int,
+    params: dict,
+    time_limit: float | None,
+) -> _TabPFNV35Estimator:
+    assert task in ("classification", "regression"), f"Unsupported task: {task}"
+    assert not params, f"TABPFN-V3.5 does not accept parameters: {sorted(params)}"
+    import_module("tabpfn")
+    fit_device = torch_device(device, num_cpus, "TabPFN-3.5")
+    return _TabPFNV35Estimator(task, fit_device=fit_device, random_state=random_state)

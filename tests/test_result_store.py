@@ -550,16 +550,15 @@ def test_prediction_pipeline_commits_and_resumes_from_bundle(tmp_path, monkeypat
     class Model:
         fits = 0
 
-        def __init__(self, **_kwargs):
-            self.predictor = None
-            self.autogluon_path = ""
+        def __init__(self, factory, task_type, **_kwargs):
+            pass
 
-        def fit(self, _data, *, groups):
+        def fit(self, _data, *, groups=None):
             assert groups is None
             type(self).fits += 1
 
         def predict(self, data):
-            return pd.DataFrame({"target": [0, 1]}, index=data.index)
+            return pd.Series([0, 1], index=data.index, name="target")
 
         def predict_proba(self, data):
             return pd.DataFrame({"0": [0.9, 0.1], "1": [0.1, 0.9]}, index=data.index)
@@ -569,7 +568,7 @@ def test_prediction_pipeline_commits_and_resumes_from_bundle(tmp_path, monkeypat
             return {}
 
     monkeypatch.setattr(predictions, "configure_benchmark", lambda _config: Benchmark())
-    monkeypatch.setattr(predictions, "AutoGluonModel", Model)
+    monkeypatch.setattr(predictions, "EstimatorModel", Model)
     monkeypatch.setattr(predictions, "_time_budget", lambda _seconds: nullcontext())
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda _seed: None)
     monkeypatch.setattr(predictions, "_cleanup_model", lambda _model: None)
@@ -654,3 +653,38 @@ def test_tier_workers_register_the_frozen_full_cell_config(tmp_path, monkeypatch
             ).fetchone()[0]
         )
     assert stored["models"] == ["LR", "RF"]
+
+
+def test_read_writers_scopes_worker_bundles_while_keeping_canonical_and_consolidation(
+    tmp_path, monkeypatch
+):
+    cell = tmp_path / "experiment" / "cap_2000_n20"
+    config = _config(cell)
+
+    monkeypatch.setenv("TABBENCH_WRITER_ID", "prep")
+    prep = ResultRepository(cell, config)
+    prep.write(
+        {"dataset": "d0", "model": "DUMMY", "status": "skip", "reason": "duplicate_cell"}, seed=0
+    )
+
+    monkeypatch.setenv("TABBENCH_WRITER_ID", "other-worker")
+    other = ResultRepository(cell, config)
+    other.write(
+        {"dataset": "d0", "model": "RF", "status": "skip", "reason": "duplicate_cell"}, seed=0
+    )
+
+    monkeypatch.setenv("TABBENCH_WRITER_ID", "my-worker")
+    monkeypatch.setenv("TABBENCH_READ_WRITERS", "prep")
+    scoped = ResultRepository.from_root(cell.parent, cell=cell.name)
+    assert [p.stem for p in scoped.bundle_paths()] == ["prep"]
+    assert scoped.current(0, "d0", "DUMMY") is not None
+    assert scoped.current(0, "d0", "RF") is None
+
+    # Consolidation still merges every writer bundle regardless of TABBENCH_READ_WRITERS,
+    # and a worker scoped to its own writer still sees canonical results lock-free.
+    canonical = consolidate_results(cell.parent)
+    monkeypatch.setenv("TABBENCH_READ_WRITERS", "my-worker")
+    worker_view = ResultRepository.from_root(canonical.parent, cell=cell.name)
+    assert [p.name for p in worker_view.bundle_paths()] == ["results.sqlite"]
+    assert worker_view.current(0, "d0", "DUMMY") is not None
+    assert worker_view.current(0, "d0", "RF") is not None

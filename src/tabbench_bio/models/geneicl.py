@@ -1,79 +1,67 @@
-"""AutoGluon adapter for GeneICL's released seed-0 checkpoint."""
+"""Native estimator factory for GeneICL 1.1.0 task-specific seed-0 checkpoints."""
 
 import numpy as np
-import torch
-from autogluon.core.models import AbstractModel
-from geneicl import CKPT, GeneICL
-from sklearn.compose import ColumnTransformer, make_column_selector
-from sklearn.preprocessing import OrdinalEncoder
+from geneicl import CKPT_CLS, CKPT_REG, GeneICL
 
 from tabbench_bio.io_utils import sha256_file
+from tabbench_bio.models._tfm import CategoricalEncoder, torch_device
 
-CHECKPOINT_SHA256 = "52609d58f5bb71850998bce8623404166cd651fcac1d450516cbd4eda7c858da"
+CLS_CHECKPOINT_SHA256 = "50aba0534331e081a4ad3169b31477d78cb1189e63289f5ae8b1a10455e1629f"
+REG_CHECKPOINT_SHA256 = "326fc5968ffe50e615d22ad44a329846ab2f6c02de76829586926460d65b74d0"
 
 
-class GeneICLModel(AbstractModel):
-    ag_key = "GENEICL"
-    ag_name = "GeneICL"
+class _GeneICLEstimator:
+    def __init__(self, task: str, *, fit_device: str) -> None:
+        self.regression = task == "regression"
+        self.fit_device = fit_device
+        self._encoder: CategoricalEncoder | None = None
+        self.model: GeneICL | None = None
+        self.classes_: np.ndarray | None = None
 
-    def _fit(self, X, y, num_cpus=1, num_gpus=0, **kwargs):
-        assert num_cpus >= 1
-        if num_gpus and not torch.cuda.is_available():
-            raise RuntimeError("GeneICL requested a GPU, but CUDA is unavailable.")
-        regression = self.problem_type == "regression"
-        if not regression:
-            classes = np.unique(y)
-            if not 2 <= len(classes) <= 10:
-                raise ValueError(
-                    "GeneICL supports 2-10 classes; it does not merge or drop classes."
-                )
-            assert np.array_equal(classes, np.arange(self.num_classes)), (
-                "GeneICL requires AutoGluon's consecutive class labels."
-            )
-        assert sha256_file(CKPT) == CHECKPOINT_SHA256, "Unexpected GeneICL seed-0 checkpoint."
-        torch.set_num_threads(num_cpus)
-        self._encoder = ColumnTransformer(
-            [
-                (
-                    "category",
-                    OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=np.nan),
-                    make_column_selector(dtype_include=["category", "object", "string", "bool"]),
-                )
-            ],
-            remainder="passthrough",
-        )
-        train = self._encoder.fit_transform(self.preprocess(X)).astype(np.float32)
+    def prepare(self) -> None:
+        if self.model is not None:
+            return
+        ckpt = CKPT_REG if self.regression else CKPT_CLS
+        expected_sha256 = REG_CHECKPOINT_SHA256 if self.regression else CLS_CHECKPOINT_SHA256
+        assert sha256_file(ckpt) == expected_sha256, "Unexpected GeneICL seed-0 checkpoint."
         self.model = GeneICL(
-            mode="regression" if regression else "classification",
-            ckpt=CKPT,
-            device="cuda:0" if num_gpus else "cpu",
-            ensemble_seed=None,
+            mode="regression" if self.regression else "classification",
+            ckpt=ckpt,
+            device=self.fit_device,
+            inference="normal",
         )
+
+    def fit(self, X, y):
+        self.prepare()
+        assert self.model is not None
+        self._encoder = CategoricalEncoder()
+        train = self._encoder.fit_transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
         self.model.fit(train, y)
-        if not regression:
-            assert np.array_equal(self.model.classes_, np.arange(self.num_classes)), (
-                "GeneICL probabilities must follow AutoGluon's class order."
-            )
+        if not self.regression:
+            self.classes_ = np.asarray(self.model.classes_)
+        return self
 
-    def _predict_proba(self, X, **kwargs):
-        regression = self.problem_type == "regression"
-        query = self._encoder.transform(self.preprocess(X)).astype(np.float32)
-        prediction = np.asarray(
-            self.model.predict(query) if regression else self.model.predict_proba(query)
-        )
-        expected = (len(X),) if regression else (len(X), self.num_classes)
-        assert prediction.shape == expected, "Unexpected GeneICL prediction shape."
-        assert np.isfinite(prediction).all(), "GeneICL returned non-finite predictions."
-        if not regression:
-            assert (prediction >= 0).all() and np.allclose(prediction.sum(axis=1), 1, atol=1e-5)
-        return self._convert_proba_to_unified_form(prediction)
+    def predict(self, X):
+        assert self._encoder is not None and self.model is not None
+        query = self._encoder.transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
+        return self.model.predict(query)
 
-    def _get_default_resources(self):
-        return torch.get_num_threads(), int(torch.cuda.is_available())
+    def predict_proba(self, X):
+        assert not self.regression and self._encoder is not None and self.model is not None
+        query = self._encoder.transform(X).to_numpy(dtype=np.float32, na_value=np.nan)
+        return self.model.predict_proba(query)
 
-    def _more_tags(self):
-        return {"can_refit_full": True}
 
-    @classmethod
-    def supported_problem_types(cls):
-        return ["binary", "multiclass", "regression"]
+def create_geneicl(
+    task: str,
+    *,
+    num_cpus: int,
+    device: str,
+    random_state: int,
+    params: dict,
+    time_limit: float | None,
+) -> _GeneICLEstimator:
+    assert task in ("classification", "regression"), f"Unsupported task: {task}"
+    assert not params, f"GENEICL does not accept parameters: {sorted(params)}"
+    fit_device = torch_device(device, num_cpus, "GeneICL")
+    return _GeneICLEstimator(task, fit_device=fit_device)

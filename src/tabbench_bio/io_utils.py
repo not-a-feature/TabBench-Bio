@@ -14,7 +14,7 @@ import zlib
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import pandas as pd
 
@@ -69,6 +69,11 @@ def sha256_file(path: Path) -> str:
     """Hash a file without reading its contents into memory."""
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def read_lf_bytes(path: Path) -> bytes:
+    """Read a text file with CRLF normalized to LF for platform-independent hashing."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
 
 
 def result_blob_digest(payload: bytes) -> str:
@@ -170,8 +175,9 @@ def download_file(
     if destination.is_file():
         _verify_checksum(destination, checksum, algorithm)
         return destination
+    request = Request(url, headers={"User-Agent": "tabbench-bio"})
     with _atomic_path(destination) as temporary:
-        with temporary.open("wb") as target, urlopen(url, timeout=timeout) as source:
+        with temporary.open("wb") as target, urlopen(request, timeout=timeout) as source:
             shutil.copyfileobj(source, target, length=1024 * 1024)
         _verify_checksum(temporary, checksum, algorithm)
     return destination

@@ -53,9 +53,14 @@ with urlopen("https://tabbench-bio.eu/data/dashboard.json", timeout=30) as respo
 view = data["analysis_views"]["strict"]
 cell = next(c for c in view["cell_options"]
             if c["feature_cap"] == 10000 and c["n_train"] == 100)
-rows = [r for r in view["domain_elo"]
-        if r["cell"] == cell["id"] and r["domain"] == "Gene expression"
-        and r["metric"] == "f1_macro"]
+table = view["domain_elo"]
+cols = table["columns"]
+rows = [
+    row for raw in table["rows"]
+    if (row := dict(zip(cols, raw)))["cell"] == cell["id"]
+    and row["domain"] == "Gene expression"
+    and row["metric"] == "f1_macro"
+]
 assert rows, "No matching published comparison"
 print(data["meta"]["snapshot_utc"], "strict", cell["label"])
 for row in sorted(rows, key=lambda r: r["Elo"], reverse=True):

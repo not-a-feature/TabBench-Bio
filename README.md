@@ -1,6 +1,6 @@
 # <img src="https://tabbench-bio.eu/assets/favicon.svg" alt="TabBench-Bio logo" width="24" height="24"> TabBench-Bio
 
-[Website](https://tabbench-bio.eu) · [GitHub](https://github.com/not-a-feature/TabBench-Bio) · [Codeberg](https://codeberg.org/not_a_feature/TabBench-Bio)
+[Website](https://tabbench-bio.eu) · [GitHub](https://github.com/not-a-feature/TabBench-Bio)
 
 TabBench-Bio benchmarks machine learning on biological tables with many features and few
 samples, such as gene-expression and methylation data. It downloads datasets, fixes the
@@ -8,7 +8,8 @@ train/test splits, fits models and ranks their predictions using fold-level Elo.
 The full configuration covers 33 classification and 13 regression datasets.
 
 This repository contains the package and experiment definitions. The
-[published website](https://tabbench-bio.eu) is built from Codeberg's `pages` branch.
+[published website](https://tabbench-bio.eu) is served via GitHub Pages from
+[TabBench-Bio-website](https://github.com/not-a-feature/TabBench-Bio-website).
 The website / benchmark results were computed using one NVIDIA L40S with 48 GB VRAM, 16 CPU cores and 80 GB RAM per model.
 
 ## Install
@@ -77,12 +78,12 @@ The output path must be new. The merge checks cell settings and held-out targets
 removes duplicate attempts and leaves both inputs unchanged. It also accepts result
 directories containing writer databases.
 
-The `website/` submodule tracks Codeberg's `pages` branch. Initialise and update it
+The `website/` submodule tracks `TabBench-Bio-website`'s `main` branch. Initialise and update it
 before building from the repository root:
 
 ```bash
 git submodule update --init website
-git -C website switch pages
+git -C website switch main
 git -C website pull --ff-only
 uv run --no-sync tabbench-bio leaderboard results/combined/results.sqlite --workers 4
 python -m http.server 8000 --directory website
@@ -244,6 +245,8 @@ paths include the same fingerprints in per-dataset directories. `split_params.js
 records shared split settings; each directory has its own `dataset_spec.json`.
 Raw cache files are replaced atomically. Increment `LOADER_CACHE_VERSION` in
 `bio/fingerprint.py` when loader changes alter matrices, labels or biological groups.
+Raw fingerprints cover data-affecting fields, not descriptions or licences. Processed split
+paths include the individual dataset fingerprint, so filtered runs reuse full-run splits.
 
 ### Check a checkout
 
@@ -253,16 +256,3 @@ raw and processed dataset caches. Add `--site-dir website` to verify generated s
 assets. Add `--model RF` (repeatable) to test adapter importability in that model's
 installed environment; without it, only adapter file presence is checked. The
 command does not download data, fit models, or repair caches. Failures exit nonzero.
-
-Legacy caches can be adopted explicitly after verifying that their source and task match the
-current registry, without downloading live sources again:
-
-```bash
-tabbench-bio cache-adopt --cache-dir .cache --dataset OpenML-1138 --reason "Verified against the original registry" --manifest results/run/split_manifest.json
-```
-
-The optional manifest verifies frozen target fingerprints before any cache is changed.
-Adoption records the reason and timestamp in cache metadata and refuses already-versioned
-or obsolete grouped caches. It cannot establish feature provenance; verify that separately.
-Raw fingerprints cover data-affecting fields, not descriptions or licences. Processed split
-paths include the individual dataset fingerprint, so filtered runs reuse full-run splits.

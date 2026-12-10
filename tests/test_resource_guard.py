@@ -59,7 +59,6 @@ def test_cpu_only_runs_and_memory_per_cpu(reference, monkeypatch):
 def test_main_prediction_entry_fails_before_creating_results(reference, monkeypatch, tmp_path):
     monkeypatch.setenv("SLURM_CPUS_PER_TASK", "18")
     monkeypatch.setenv("TABBENCH_STRICT_HARDWARE", "1")
-    monkeypatch.setattr(predictions, "AutoGluonModel", object())
     output = tmp_path / "results"
     with pytest.raises(HardwareMismatchError, match="allocated CPUs=18"):
         predictions.compute_predictions(
@@ -93,20 +92,19 @@ def test_lower_level_runner_records_observed_allocations(
             return None
 
     class Model:
-        def __init__(self, **kwargs):
-            self.predictor = None
-            self.autogluon_path = ""
+        def __init__(self, factory, task_type, **kwargs):
+            pass
 
-        def fit(self, data, *, groups):
+        def fit(self, data, *, groups=None):
             pass
 
         def predict(self, data):
-            return data[["target"]]
+            return data["target"]
 
         def get_fit_stats(self):
             return {}
 
-    monkeypatch.setattr(predictions, "AutoGluonModel", Model)
+    monkeypatch.setattr(predictions, "EstimatorModel", Model)
     monkeypatch.setattr(predictions, "configure_benchmark", lambda config: Benchmark())
     monkeypatch.setattr(predictions, "_time_budget", lambda seconds: nullcontext())
     monkeypatch.setattr(predictions, "_set_global_seeds", lambda seed: None)

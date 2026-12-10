@@ -8,23 +8,22 @@ Work from a source checkout with the Python 3.13 core environment active.
 
 ## Add an adapter
 
-Create an AutoGluon adapter under [src/tabbench_bio/models](../src/tabbench_bio/models/).
-Use an existing adapter, such as [GeneICL](../src/tabbench_bio/models/geneicl.py),
+Create a native estimator factory under [src/tabbench_bio/models](../src/tabbench_bio/models/).
+Use an existing factory, such as [GeneICL](../src/tabbench_bio/models/geneicl.py),
 as a guide to the interface:
 
-- Implement fitting and prediction for the tasks your model supports.
+- Accept `(task, *, num_cpus, device, random_state, params, time_limit)` and return a scikit-learn-compatible estimator.
+- Implement `fit(X, y)` and `predict(X)` / `predict_proba(X)` with `classes_` for classification.
 - Fit preprocessing on training rows only and set random seeds.
-- Respect the supplied CPU and GPU allocation.
-- Return classification probabilities in AutoGluon's class order, or numerical
-  predictions for regression.
+- Respect the supplied CPU and GPU allocation (`device` is `"cpu"` or `"cuda"`).
 
-Register the adapter in [model_registry.py](../src/tabbench_bio/model_registry.py):
+Register the factory in [model_registry.py](../src/tabbench_bio/model_registry.py):
 
 ```python
 "MYMODEL": ExecutionSpec(
     device="gpu",  # or "cpu"
     environment="my-model",
-    adapter="tabbench_bio.models.my_model:MyModel",
+    estimator="tabbench_bio.models.my_model:create_my_model",
 ),
 ```
 
@@ -57,12 +56,10 @@ Reuse a compatible [environment profile](../environments/README.md), or create
 `environments/my-model.txt`:
 
 ```text
--r ../requirements-autogluon-fork.txt
--e .[autogluon]
+-e .[bio]
 # Add your backend and its version constraints here.
 ```
 
-The AutoGluon fork supports the wide feature tables used by this benchmark.
 Install the profile from the repository root:
 
 ```sh

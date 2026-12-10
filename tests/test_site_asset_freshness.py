@@ -16,7 +16,7 @@ from tabbench_bio.config import config_for_cell
 from tabbench_bio.dashboard_data import read_inputs
 from tabbench_bio.elo import compute_elo, fold_scores
 from tabbench_bio.external_results import load_external_evaluations
-from tabbench_bio.io_utils import pack_attempt_record, read_result_blob
+from tabbench_bio.io_utils import pack_attempt_record, read_lf_bytes, read_result_blob
 from tabbench_bio.leaderboard import Leaderboard
 from tabbench_bio.model_metadata import PUBLIC_METADATA_FIELDS
 from tabbench_bio.releases import EXTERNAL_RESULTS_URL
@@ -514,7 +514,7 @@ def test_dashboard_schema_ratings_fallbacks_and_read_only(database, tmp_path, mo
     assert (output / "assets/plotly-cartesian.min.js").is_file()
     skill = Path(__file__).resolve().parents[1] / "skills" / web_metadata.SKILL_NAME
     assert b"license: EUPL-1.2" in (output / "skill.md").read_bytes()
-    assert (output / "skill.md").read_bytes() == (skill / "SKILL.md").read_bytes()
+    assert (output / "skill.md").read_bytes() == read_lf_bytes(skill / "SKILL.md")
     assert not (output / "skills").exists()
     for asset in (dashboard.PACKAGE_ROOT / "web").rglob("*"):
         if asset.is_file() and asset.name not in {
@@ -580,7 +580,7 @@ def test_dashboard_schema_ratings_fallbacks_and_read_only(database, tmp_path, mo
     (output / "skill.md").write_text("stale copy", encoding="utf-8")
     web_metadata.write_agent_metadata(output, payload)
     assert not (output / "skills").exists()
-    assert (output / "skill.md").read_bytes() == (skill / "SKILL.md").read_bytes()
+    assert (output / "skill.md").read_bytes() == read_lf_bytes(skill / "SKILL.md")
 
 
 def test_cli_writes_matching_reports_and_website(database, tmp_path, monkeypatch):

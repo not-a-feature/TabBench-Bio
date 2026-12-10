@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 from dataclasses import replace
+from urllib.request import Request
 
 import pytest
 
@@ -44,7 +45,10 @@ def test_genomic_prediction_loader_aligns_lines_and_drops_missing_targets(
     spec, payloads = sources
     calls = []
 
-    def download(url, timeout):
+    def download(request, timeout):
+        assert isinstance(request, Request)
+        assert request.get_header("User-agent") == "tabbench-bio"
+        url = request.full_url
         calls.append(url)
         assert timeout == 300
         return io.BytesIO(payloads[url.rsplit("/", 1)[1]])

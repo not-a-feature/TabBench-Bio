@@ -7,6 +7,7 @@ from html import escape as escape_html
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from tabbench_bio.io_utils import read_lf_bytes
 from tabbench_bio.releases import LATEST_RESULTS_URL
 from tabbench_bio.resources import resource_root
 from tabbench_bio.static_pages import detail_url, model_label, write_static_pages
@@ -78,6 +79,18 @@ def build_llms_text(dashboard: dict[str, object], project_url: str) -> str:
         )
         or "No comparable completed folds with Random Forest yet."
     )
+    rated_cell_count = len({row["cell"] for row in dashboard["cell_elo"]})
+    intervals_overlap = len(reference) >= 2 and any(
+        row["Elo_hi"] >= reference[0]["Elo_lo"] for row in reference[1:5]
+    )
+    uncertainty_note = (
+        "The leading intervals overlap, so the displayed order should not be interpreted as a "
+        "statistically resolved universal ranking. Use the interactive controls or canonical "
+        "database for other operating points."
+        if intervals_overlap
+        else "Use the interactive controls or canonical database for other operating points and "
+        "per-dataset comparisons."
+    )
     evaluated_models = ", ".join(
         sorted(str(row["display"]) for row in dashboard["models"].values())
     )
@@ -120,7 +133,7 @@ Use the pages below for context and the canonical SQLite database for exact, str
 - {len(datasets):,} registered datasets: {task_counts["classification"]:,} classification, {task_counts["regression"]:,} regression.
 - Dataset modalities: {modality_summary}.
 - {int(meta["configured_model_count"]):,} configured model configurations; {len(dashboard["models"]):,} currently represented in aggregate results.
-- {len(dashboard["cell_options"]):,} feature-by-sample operating points currently have aggregate metrics.
+- {rated_cell_count:,} of {len(dashboard["cell_options"]):,} feature-by-sample operating points currently have Strict Elo ratings.
 - {int(meta["evaluation_points_per_model"]):,} configured dataset-cell-fold evaluation points per model.
 
 ## Current reference results
@@ -129,7 +142,7 @@ The predeclared reference operating point is {reference_label}. Bradley–Terry 
 
 {leaders}
 
-The leading intervals overlap, so the displayed order should not be interpreted as a statistically resolved universal ranking. Use the interactive controls or canonical database for other operating points.
+{uncertainty_note}
 
 ## Evaluated models
 
@@ -413,7 +426,7 @@ def write_agent_metadata(site_dir: Path, dashboard: dict) -> None:
     index.write_text(html, encoding="utf-8")
     write_dataset_registry_summary(site_dir)
     skill = resource_root() / "skills" / SKILL_NAME
-    (site_dir / "skill.md").write_bytes(skill.joinpath("SKILL.md").read_bytes())
+    (site_dir / "skill.md").write_bytes(read_lf_bytes(skill.joinpath("SKILL.md")))
     project_url = "https://" + dashboard["meta"]["domain"]
     write_model_registry_summary(site_dir, dashboard)
     write_static_pages(site_dir, dashboard, project_url)

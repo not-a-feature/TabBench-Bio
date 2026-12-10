@@ -1,7 +1,7 @@
 """Include runtime definitions from their canonical source directories in wheels."""
 
 from pathlib import Path
-from shutil import copy2, copytree, ignore_patterns, rmtree
+from shutil import copytree, ignore_patterns, rmtree
 
 from setuptools.command.build_py import build_py
 
@@ -20,6 +20,3 @@ class BuildPy(build_py):
                 target / directory,
                 ignore=ignore_patterns("__pycache__"),
             )
-        copy2(
-            source / "requirements-autogluon-fork.txt", target / "requirements-autogluon-fork.txt"
-        )

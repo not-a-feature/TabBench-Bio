@@ -5,7 +5,7 @@ policy, and writes leaderboard JSON plus supporting CSVs. The output directory s
 its own HTML, CSS, JavaScript, and Plotly assets. Preview it over HTTP with
 ``python -m http.server`` rather than opening files directly.
 
-The maintainer repository's publication pipeline builds the canonical Codeberg website.
+The maintainer repository's publication pipeline builds the canonical GitHub Pages website.
 This command's optional grid reads actual scored fold rows (see ``docs/protocol.md``).
 
 Usage

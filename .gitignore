@@ -48,10 +48,12 @@ website.cache/
 # Default custom-model example output
 /my_model_results/
 
-# Keep cluster launchers local; publish embedding generation only.
+# Keep ad-hoc cluster scripts local; track embedding scripts and clean v3.0 tooling.
 /scripts/*
 !/scripts/generate_brca_embeddings.py
 !/scripts/generate_protein_embeddings.py
+!/scripts/tcml_v3/
+!/scripts/cleanup_v2_local.ps1
 
 tex/
 rebuttal/

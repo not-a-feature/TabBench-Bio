@@ -12,16 +12,19 @@ live in `environments/<profile>.txt`, and its installed Python environment lives
 
 | Profile | Models |
 |---|---|
-| `standard` | Existing model roster except TabPFN 3.5, using the established `full` extra |
+| `standard` | Peer model roster except TabPFN 3.5 and standalone TFM profiles, using the `full` extra (no AutoGluon) |
+| `autogluon` | Optional `AUTOGLUON` AutoML reference only |
 | `tabpfn35` | TabPFN 3.5, using its separate extra |
-| `causilo` | Causilo, with its pinned source revision |
+| `firepfn` | FirePFN, with its pinned source revision and checkpoint checksum |
 | `causilo15` | Causilo 1.5.1, with four estimators for classification and eight for regression |
-| `geneicl` | GeneICL 1.0.0, with its bundled seed-0 checkpoint |
+| `geneicl` | GeneICL 1.1.0, with its bundled task-specific seed-0 checkpoints |
 | `lightpfn` | LightPFN 1.5.1, with its pinned classification and regression checkpoints |
-| `limix2` | LimiX2, with its pinned source revision and PyTorch version |
-| `lattice` | Lattice, with pinned source and checkpoint revisions |
-| `kumo` | Kumo Tabular Medium and Large, with pinned SDM source and checkpoint revisions |
-| `seldon` | Seldon and Seldon-Mini, with neuralk-oss 0.3.0 and pinned checkpoint revisions |
+| `lightpfn2` | LightPFN 2.0.1, with its pinned classification and regression checkpoints (`max_features=None`) |
+| `lattice` | Lattice v1.0.1 (`hachure-lattice`), with pinned source and checkpoint revisions |
+| `tabsil` | TabSil 1.5 (`tabsil==0.2.3`), with its pinned shared `aiden-jeon/tabsil-1-5` checkpoint |
+| `iltm` | iLTM (`iltm==0.1.8`), with its released default `xgbrconcat` checkpoint |
+| `kumo` | Kumo Tabular Medium and Large, with `structured-data-models==0.3.0` and pinned checkpoint revision |
+| `seldon` | Seldon and Seldon-Mini, with `neuralk-oss==0.4.0` and pinned checkpoint revisions |
 | `ftfm` | FTFM-1, with pinned upstream source and checkpoint revisions |
 | `tabomics` | TabOmics v2.5, with pinned upstream source and checkpoint revisions |
 
@@ -56,11 +59,13 @@ Database merging and leaderboard generation need only the core environment.
 
 To add a model, follow the [integration guide](../benchmark_my_model/INTEGRATION.md).
 
-`KUMO-TABULAR-MEDIUM` is a tabular foundation model using the Medium checkpoint,
-eight sequential ensemble members, and uncached attention using training-only processed context. Its internal 500-column
-selection is removed; the benchmark's feature cells still apply. Other released
-preprocessing remains unchanged. Code is Apache-2.0; weights are OpenMDW-1.1.
-Run with `tabbench-bio KUMO-TABULAR-MEDIUM` after installing the `kumo` profile.
+`KUMO-TABULAR-LARGE` is a tabular foundation model using the Large checkpoint (`sdm 0.3.0`,
+`nvidia/Kumo-Tabular` commit `b2f5a9d6` / `v1.0.1`), eight sequential ensemble members
+(`estimator_batch_size=1`), and uncached `KumoTabular` forward inference (`ICLModel.forward`,
+avoiding multi-hundred-GiB KV caches on wide cells). Its internal 500-column selection is
+removed; the benchmark's feature cells still apply. Other released preprocessing remains
+unchanged. Code is Apache-2.0; weights are OpenMDW-1.1. Run with
+`tabbench-bio KUMO-TABULAR-LARGE` after installing the `kumo` profile.
 
 `FTFM` uses the released [FTFM-1](https://github.com/machinelearningnuremberg/ftfm-official)
 classification checkpoint across the full grid, with the same eight estimators,
@@ -71,14 +76,14 @@ Accept the [Seldon](https://huggingface.co/Neuralk-AI/seldon) and
 [Seldon-Mini](https://huggingface.co/Neuralk-AI/seldon-mini) weight terms and run
 `hf auth login`, then `tabbench-bio SELDON` or `tabbench-bio SELDON-MINI`.
 
-`GENEICL` uses [GeneICL](https://github.com/BoevaLab/GeneICL)'s default
-`trm_segmented8_s0.pt` checkpoint for classification and regression, with the optional
-24-pass test-time ensemble disabled. The pinned package release also pins the bundled
-weights. The PyPI package avoids upstream benchmark filenames that are invalid on
-Windows. The adapter verifies the seed-0 checkpoint's SHA-256 before loading it.
-Its imputation, standardization and PCA use training rows only; categorical
+`GENEICL` uses [GeneICL 1.1.0](https://github.com/BoevaLab/GeneICL)'s task-specific
+seed-0 checkpoints (`C20RFbal_s0.pt` for classification, `R20RFs20Yv_s0.pt` for regression)
+with default `inference="normal"` (and native one-vs-rest for >10 classes). The pinned package
+release also pins the bundled weights. The PyPI package avoids upstream benchmark filenames
+that are invalid on Windows. The adapter verifies each seed-0 checkpoint's SHA-256 before
+loading it. Its imputation, standardization and PCA use training rows only; categorical
 columns are ordinal-encoded using training categories, with unseen categories treated
-as missing. Tasks with more than 10 classes are skipped. There is no fixed input
+as missing. There is no fixed input
 feature cap because GeneICL reduces features internally with PCA. Survival is outside
 the benchmark's task interface.
 
@@ -109,9 +114,9 @@ uses up to 500 processed columns for classification and 1,000 for regression.
 The code is Apache-2.0 and the weights are CC BY-NC 4.0. Install the `lattice`
 profile, then run `tabbench-bio LATTICE`. Add `--device cpu` for CPU inference.
 
-`TABOMICS` runs [TabOmics v2.5](https://github.com/lbotecur/tabomics) for
-classification with its released single-estimator defaults and no feature cap.
-Install the `tabomics` profile, then run `tabbench-bio TABOMICS --full-grid`.
+`TABOMICS-8E` runs [TabOmics v2.5](https://github.com/lbotecur/tabomics) for
+classification with its eight-member ensemble and no feature cap.
+Install the `tabomics` profile, then run `tabbench-bio TABOMICS-8E --full-grid`.
 Tasks with more than 10 classes are skipped. Upstream preprocessing learns column
 types and categorical codes from training rows only. The source pin fixes the
 checkpoint revision and verifies its SHA-256. Private weights require Hugging Face

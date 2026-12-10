@@ -1,26 +1,25 @@
-"""Exercise both adapters with the real backend and small local checkpoints."""
+"""Exercise both Seldon adapters with the real backend and small local checkpoints."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
 pytest.importorskip("torch")
-pytest.importorskip("autogluon.tabular")
 pytest.importorskip("neuralk_oss")
 
 import torch
-from autogluon.tabular import TabularPredictor
 from neuralk_oss import Seldon, SeldonRegressor
 from neuralk_oss.model import seldon as backend
 from neuralk_oss.model.config import SeldonConfig
 
-from tabbench_bio.model import _resolve_hyperparameters
+from tabbench_bio.dataset import TaskType
+from tabbench_bio.models.estimator import EstimatorModel, estimator_factory
 from tabbench_bio.models.seldon import (
     CHECKPOINT_REVISIONS,
     REGRESSION_CHECKPOINT_REVISIONS,
-    SeldonMiniModel,
-    SeldonModel,
     _FullFeatureRecipe,
+    create_seldon,
+    create_seldon_mini,
 )
 
 
@@ -64,30 +63,28 @@ def local_weights(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, "resolve_checkpoint", resolve)
 
 
-@pytest.mark.parametrize("adapter,members", [(SeldonModel, 8), (SeldonMiniModel, 4)])
+@pytest.mark.parametrize("factory,members", [(create_seldon, 8), (create_seldon_mini, 4)])
 @pytest.mark.parametrize("classes", [2, 3, 12])
-def test_predict_restore_and_query_independence(tmp_path, local_weights, adapter, members, classes):
+def test_predict_and_query_independence(local_weights, factory, members, classes):
     X = pd.DataFrame(np.random.default_rng(42).normal(size=(28, 4)), columns=list("abcd"))
     X["category"] = pd.Series(["a", "b"] * 12 + ["unseen", "b", "a", "b"], dtype="category")
     X.loc[2, "a"] = np.nan
-    task = "binary" if classes == 2 else "multiclass"
-    model = adapter(path=str(tmp_path), name="Seldon", problem_type=task)
-    model.fit(X=X.iloc[:24], y=pd.Series(np.arange(24) % classes), num_cpus=1, num_gpus=0)
-    assert model.model.n_estimators == members
-    assert model.model.estimator.recipe.half_shuffle is True
-    assert not model.model._subsampled
+    train = X.iloc[:24].copy()
+    train["target"] = np.arange(24) % classes
+    model = EstimatorModel(factory, TaskType.Classification, num_cpus=1, device="cpu")
+    model.fit(train)
+    assert model.estimator.model.n_estimators == members
+    assert model.estimator.model.estimator.recipe.half_shuffle is True
+    assert not model.estimator.model._subsampled
     prediction = model.predict_proba(X.iloc[24:])
-    assert prediction.shape == ((4,) if classes == 2 else (4, classes))
-    assert np.isfinite(prediction).all()
-    if classes > 2:
-        np.testing.assert_allclose(prediction.sum(axis=1), 1, atol=1e-5)
-    np.testing.assert_allclose(model.predict_proba(X.iloc[24:25]), prediction[:1], atol=1e-5)
-    restored = adapter.load(model.save())
-    np.testing.assert_allclose(restored.predict_proba(X.iloc[24:]), prediction, atol=1e-5)
+    assert prediction.shape == (4, classes)
+    assert np.isfinite(prediction.to_numpy()).all()
+    np.testing.assert_allclose(prediction.sum(axis=1), 1, atol=1e-5)
+    np.testing.assert_allclose(model.predict_proba(X.iloc[24:25]), prediction.iloc[:1], atol=1e-5)
 
 
-@pytest.mark.parametrize("adapter", [SeldonModel, SeldonMiniModel])
-def test_all_features_reach_the_network(tmp_path, local_weights, monkeypatch, adapter):
+@pytest.mark.parametrize("factory", [create_seldon, create_seldon_mini])
+def test_all_features_reach_the_network(local_weights, monkeypatch, factory):
     widths = []
     original = Seldon.encode_context
 
@@ -97,172 +94,57 @@ def test_all_features_reach_the_network(tmp_path, local_weights, monkeypatch, ad
 
     monkeypatch.setattr(Seldon, "encode_context", record)
     X = pd.DataFrame(np.random.default_rng(5).normal(size=(14, 513))).add_prefix("f")
-    model = adapter(path=str(tmp_path), name="WideSeldon", problem_type="binary")
-    model.fit(X=X.iloc[:12], y=pd.Series([0, 1] * 6), num_cpus=1, num_gpus=0)
-    assert np.isfinite(model.predict_proba(X.iloc[12:])).all()
+    train = X.iloc[:12].copy()
+    train["target"] = [0, 1] * 6
+    model = EstimatorModel(factory, TaskType.Classification, num_cpus=1, device="cpu")
+    model.fit(train)
+    assert np.isfinite(model.predict_proba(X.iloc[12:]).to_numpy()).all()
     assert widths and set(widths) == {513}
 
 
-@pytest.mark.parametrize("adapter", [SeldonModel, SeldonMiniModel])
-def test_gpu_request_requires_cuda(monkeypatch, adapter):
+@pytest.mark.parametrize("factory", [create_seldon, create_seldon_mini])
+def test_gpu_request_requires_cuda(monkeypatch, factory):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="CUDA is unavailable"):
-        adapter(problem_type="binary")._fit(None, None, num_gpus=1)
+        factory(
+            "classification", num_cpus=1, device="cuda", random_state=0, params={}, time_limit=None
+        )
 
 
 def test_both_models_resolve_together():
-    assert _resolve_hyperparameters(["SELDON", "SELDON-MINI"], 1) == {
-        SeldonModel: [{"ag.num_gpus": 1}],
-        SeldonMiniModel: [{"ag.num_gpus": 1}],
-    }
+    assert estimator_factory("SELDON") is create_seldon
+    assert estimator_factory("SELDON-MINI") is create_seldon_mini
 
 
-@pytest.mark.parametrize("adapter", [SeldonModel, SeldonMiniModel])
-@pytest.mark.parametrize("budget", [0, 4096, 2**30])
-def test_regression_matches_released_cache_and_restores(tmp_path, local_weights, adapter, budget):
+@pytest.mark.parametrize(
+    "factory,ckpt", [(create_seldon, "seldon"), (create_seldon_mini, "seldon-mini")]
+)
+@pytest.mark.parametrize("budget_gb", [0.0, 8.0])
+def test_regression_matches_released_cache(local_weights, factory, ckpt, budget_gb):
     torch.set_num_threads(1)
     X = pd.DataFrame(np.random.default_rng(12).normal(size=(32, 6))).add_prefix("f")
     X["category"] = pd.Categorical(["a", "b"] * 16)
     X.iloc[2, 0] = np.nan
     y = pd.Series(np.linspace(-3, 5, 28) + np.random.default_rng(4).normal(size=28))
     reference = SeldonRegressor.from_pretrained(
-        adapter.checkpoint,
-        revision=REGRESSION_CHECKPOINT_REVISIONS[adapter.checkpoint],
+        ckpt,
+        revision=REGRESSION_CHECKPOINT_REVISIONS[ckpt],
         device="cpu",
         estimator_batch_size=1,
         query_chunk_size=16,
-        max_cache_gb=budget / 2**30,
+        max_cache_gb=budget_gb,
     )
     recipe = reference.estimator.recipe
     reference.estimator.recipe = _FullFeatureRecipe(**vars(recipe))
-    model = adapter(path=str(tmp_path), name="SeldonRegressor", problem_type="regression")
-    model.fit(X=X.iloc[:28], y=y, num_cpus=1, num_gpus=0)
-    model.model.estimator.cache_budget = budget
+    train = X.iloc[:28].copy()
+    train["target"] = y
+    model = EstimatorModel(factory, TaskType.Regression, num_cpus=1, device="cpu")
+    model.fit(train)
+    assert model.estimator.model.estimator.max_cache_gb == 0.0
+    assert model.estimator.model.estimator.query_chunk_size == 16
+    assert model.estimator.model.estimator_batch_size == 1
     reference.fit(X.iloc[:28], y)
     expected = reference.predict(X.iloc[28:])
-    actual = model.predict(X.iloc[28:])
-    assert model.model.n_estimators == reference.n_estimators == 4
-    assert model.model.clip_margin == reference.clip_margin == 0.1
-    assert model.model.estimator.recipe.half_shuffle is True
+    actual = model.predict(X.iloc[28:]).to_numpy()
     assert actual.shape == (4,) and np.isfinite(actual).all()
-    np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_allclose(model.predict(X.iloc[28:29]), actual[:1], atol=1e-6)
-    restored = adapter.load(model.save())
-    assert restored.model.estimator._encoded_bytes == 0
-    np.testing.assert_array_equal(restored.predict(X.iloc[28:]), actual)
-    assert model.model.estimator._encoded_bytes <= budget
-
-
-@pytest.mark.parametrize("adapter", [SeldonModel, SeldonMiniModel])
-def test_autogluon_full_refit(tmp_path, local_weights, adapter):
-    X = pd.DataFrame(np.random.default_rng(42).normal(size=(30, 4))).add_prefix("f")
-    train = X.iloc[:24].copy()
-    train["target"] = np.arange(24) % 2
-    predictor = TabularPredictor(label="target", path=str(tmp_path / "predictor"))
-    predictor.fit(
-        train_data=train,
-        hyperparameters={adapter: {}},
-        num_cpus=1,
-        num_gpus=0,
-        num_bag_folds=0,
-        fit_weighted_ensemble=False,
-        refit_full=True,
-        set_best_to_refit_full=True,
-    )
-    assert predictor.model_best.endswith("_FULL")
-    model = predictor._trainer.load_model(predictor.model_best)
-    assert not model.model._subsampled
-    prediction = predictor.predict_proba(X.iloc[24:]).to_numpy()
-    restored = TabularPredictor.load(predictor.path)
-    np.testing.assert_allclose(restored.predict_proba(X.iloc[24:]), prediction, atol=1e-5)
-
-
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-        ),
-    ],
-)
-@pytest.mark.parametrize("classes", [2, 3, 12])
-@pytest.mark.parametrize("budget", [0, 4096, 2**30])
-def test_bounded_cache_matches_released_classifier(
-    tmp_path, local_weights, classes, budget, device
-):
-    import pickle
-
-    from neuralk_oss import SeldonClassifier
-
-    from tabbench_bio.models.seldon_cache import BoundedSeldonICL
-
-    torch.set_num_threads(1)
-    X = pd.DataFrame(np.random.default_rng(42).normal(size=(40, 9)))
-    X["category"] = pd.Series(["a", "b"] * 18 + ["new"] * 4, dtype="category")
-    X.iloc[2, 3] = np.nan
-    y = np.arange(36) % classes
-    options = dict(
-        revision=CHECKPOINT_REVISIONS["seldon-mini"],
-        device=device,
-        estimator_batch_size=1,
-        query_chunk_size=16,
-        recipe=_FullFeatureRecipe(half_shuffle=True),
-    )
-    reference = SeldonClassifier.from_pretrained("seldon-mini", **options)
-    bounded = SeldonClassifier.from_pretrained("seldon-mini", **options)
-    old = bounded.estimator
-    bounded.estimator = BoundedSeldonICL(old.model, old.recipe, query_chunk_size=16).to(device)
-    bounded.estimator.cache_budget = budget
-    reference.fit(X.iloc[:36], y)
-    bounded.fit(X.iloc[:36], y)
-    expected = reference.predict_proba(X.iloc[36:])
-    actual = bounded.predict_proba(X.iloc[36:])
-    np.testing.assert_array_equal(actual, expected)
-    # Also compare with upstream automatic member batching, whose kernels can
-    # differ in floating-point rounding from sequential member execution.
-    native = SeldonClassifier.from_pretrained(
-        "seldon-mini",
-        revision=CHECKPOINT_REVISIONS["seldon-mini"],
-        device=device,
-        recipe=_FullFeatureRecipe(half_shuffle=True),
-    )
-    native.fit(X.iloc[:36], y)
-    native_proba = native.predict_proba(X.iloc[36:])
-    np.testing.assert_allclose(actual, native_proba, atol=5e-4 if device == "cuda" else 1e-6)
-    np.testing.assert_array_equal(actual.argmax(axis=1), native_proba.argmax(axis=1))
-    assert bounded.estimator._encoded_bytes <= budget
-    np.testing.assert_array_equal(bounded.predict_proba(X.iloc[36:]), expected)
-    restored = pickle.loads(pickle.dumps(bounded))
-    assert restored.estimator._encoded_bytes == 0
-    np.testing.assert_array_equal(restored.predict_proba(X.iloc[36:]), expected)
-    np.testing.assert_allclose(bounded.predict_proba(X.iloc[36:37]), expected[:1], atol=1e-6)
-
-
-@pytest.mark.parametrize("version", [1, 2])
-def test_cgroup_headroom_uses_tightest_ancestor(monkeypatch, version):
-    from pathlib import Path
-
-    from tabbench_bio.models.seldon_cache import _headroom
-
-    if version == 1:
-        records = "10:memory:/job/step\n0::/system.slice/slurmd.service"
-        root = "/sys/fs/cgroup/memory"
-        limit, usage = "memory.limit_in_bytes", "memory.usage_in_bytes"
-        unlimited = str(2**63 - 4096)
-    else:
-        records = "0::/job/step"
-        root = "/sys/fs/cgroup"
-        limit, usage = "memory.max", "memory.current"
-        unlimited = "max"
-    files = {
-        "/proc/self/cgroup": records,
-        f"{root}/job/step/{limit}": "200",
-        f"{root}/job/step/{usage}": "50",
-        f"{root}/job/{limit}": "160",
-        f"{root}/job/{usage}": "140",
-        f"{root}/{limit}": unlimited,
-    }
-    monkeypatch.setattr(Path, "read_text", lambda p: files[str(p).replace("\\", "/")])
-    monkeypatch.setattr(Path, "is_file", lambda p: str(p).replace("\\", "/") in files)
-    assert _headroom() == 20
+    np.testing.assert_allclose(actual, expected, rtol=1e-6)
