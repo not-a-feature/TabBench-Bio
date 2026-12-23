@@ -22,6 +22,7 @@ live in `environments/<profile>.txt`, and its installed Python environment lives
 | `lightpfn2` | LightPFN 2.0.2, with its pinned classification and regression checkpoints (`max_features=None`) |
 | `lattice` | Lattice v1.0.1 (`hachure-lattice`), with pinned source and checkpoint revisions |
 | `tabsil` | TabSil 1.5 (`tabsil==0.2.3`), with its pinned shared `aiden-jeon/tabsil-1-5` checkpoint |
+| `exaone15` | EXAONE Tabular 1.5 Base, with pinned classification and regression checkpoints (Linux and CUDA) |
 | `iltm` | iLTM (`iltm==0.1.8`), with its released default `xgbrconcat` checkpoint |
 | `kumo` | Kumo Tabular Medium and Large, with `structured-data-models==0.3.0` and pinned checkpoint revision |
 | `seldon` | Seldon and Seldon-Mini, with `neuralk-oss==0.4.0` and pinned checkpoint revisions |
@@ -58,6 +59,14 @@ helper use the interpreter that launches them. They do not switch profiles.
 Database merging and leaderboard generation need only the core environment.
 
 To add a model, follow the [integration guide](../benchmark_my_model/INTEGRATION.md).
+
+`EXAONE-TABULAR-1.5` uses LG AI Research's [Base preset](https://github.com/LGAI-Research/EXAONE-Tabular/tree/4e9b5fba73cf1bd3832cb93a9552b46a3448921a)
+on Linux with the native PyTorch CUDA allocator. The benchmark passes the full feature
+matrix for each cell. Each of the 32 members selects up to 500 processed columns.
+The adapter checks the SHA-256 digest of each [checkpoint](https://huggingface.co/LG-AI-Research/EXAONE-Tabular/tree/cc9242c2aaec27ebe0aea5cf6016260bd4e976a3/v1.5).
+The [weight license](https://huggingface.co/LG-AI-Research/EXAONE-Tabular/blob/cc9242c2aaec27ebe0aea5cf6016260bd4e976a3/LICENSE)
+limits use to non-commercial research and education. Credit LG AI Research and
+cite the model name and version when reporting results.
 
 `KUMO-TABULAR-LARGE` is a tabular foundation model using the Large checkpoint (`sdm 0.3.0`,
 `nvidia/Kumo-Tabular` commit `b2f5a9d6` / `v1.0.1`), eight sequential ensemble members

@@ -94,6 +94,10 @@ def test_tcml_v3_plan_generates_28_valid_cells_and_clean_jobs(tmp_path):
     assert all(job["model"] != "DUMMY" for job in all_jobs)
     assert "DUMMY" in plan["environments"]["standard"]
     assert "TABOMICS-8E" in plan["environments"]["tabomics"]
+    assert plan["environments"]["exaone15"] == ["EXAONE-TABULAR-1.5"]
+    assert {job["cell"] for job in plan["gpu_jobs"] if job["model"] == "EXAONE-TABULAR-1.5"} == {
+        entry["cell"] for entry in plan["cells"]
+    }
     assert plan["environments"]["tabpfn4api"] == ["TABPFN-V4-API"]
     assert any(job["model"] == "TABPFN-V4-API" for job in plan["cpu_jobs"])
     tuned_models = {job["model"] for job in all_jobs if job["model"].endswith("-TUNED")}

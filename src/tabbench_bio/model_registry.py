@@ -113,6 +113,11 @@ EXECUTION_REGISTRY = {
         environment="tabsil",
         estimator="tabbench_bio.models.tabsil:create_tabsil_1_5",
     ),
+    "EXAONE-TABULAR-1.5": ExecutionSpec(
+        device="gpu",
+        environment="exaone15",
+        estimator="tabbench_bio.models.exaone_tabular:create_exaone_tabular_1_5",
+    ),
     "ILTM": ExecutionSpec(
         device="gpu",
         environment="iltm",
