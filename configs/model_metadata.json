@@ -423,7 +423,7 @@
     "hidden": false,
     "training_data_overlap": false,
     "source_url": "https://github.com/AI-sandbox/iLtm",
-    "description": "iLTM (Integrated Large Tabular Model) unifies tree-derived embeddings, dimensionality-agnostic representations, meta-trained hypernetworks, MLPs, and retrieval in a single tabular foundation model. This benchmark evaluates the released default xgbrconcat checkpoint with its eight-member ensemble and finetuning defaults."
+    "description": "iLTM (Integrated Large Tabular Model) unifies tree-derived embeddings, dimensionality-agnostic representations, meta-trained hypernetworks, MLPs, and retrieval in a single tabular foundation model. The default uses the released xgbrconcat checkpoint and eight ensemble members. A training-only holdout supports early stopping and adaptive retrieval."
   },
   {
     "key": "REALTABPFN-V2",
