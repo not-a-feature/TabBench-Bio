@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 from dataclasses import replace
+from io import BytesIO
 from types import SimpleNamespace
+from urllib.request import HTTPRedirectHandler
 
 import numpy as np
 import pandas as pd
@@ -25,6 +27,8 @@ from tabbench_bio.bio.loaders.clinical.ehr import (
     _last_labs,
     site_blocks,
 )
+from tabbench_bio.bio.loaders.clinical.kidney import _kidney_labels, _one_per_patient
+from tabbench_bio.bio.loaders.clinical.metastasis import _metastasis_labels
 from tabbench_bio.bio.loaders.clinical.molecular import _checkmate_blocks, _survival
 from tabbench_bio.bio.loaders.clinical.pdac import (
     _MANIFESTS,
@@ -33,12 +37,14 @@ from tabbench_bio.bio.loaders.clinical.pdac import (
     _manifest,
     _verify,
 )
+from tabbench_bio.bio.loaders.clinical.preterm import _preterm_labels
 from tabbench_bio.bio.loaders.clinical.tissue import (
     expression_panel,
     gene_map,
     geo_metadata,
 )
 from tabbench_bio.bio.sample_order import sample_order_fingerprint
+from tabbench_bio.dashboard import add_dataset_sources
 from tabbench_bio.dashboard_data import dataset_metadata, modality_memberships
 from tabbench_bio.site import _dataset_overview, _samples_features_figdata
 from tabbench_bio.tuning import selection_split
@@ -49,7 +55,9 @@ EXPECTED = {
     "Clinical-CRC": (957, 898, 483),
     "Clinical-eICU": (1631, 587, 137),
     "Clinical-NAFLD-Fibrosis": (550, 15828, [107, 151, 137, 110, 45]),
-    "Clinical-RCC-OS24m": (720, 202, 380),
+    "Clinical-Breast-DM5y": (895, 10504, 224),
+    "Clinical-Preterm-Birth": (231, 1161, 113),
+    "Clinical-Kidney-Rejection": (290, 58824, 120),
     "Clinical-GAinS-SRS1": (477, 2760, 271),
     "Clinical-Breast-pCR": (971, 12502, 222),
     # Checksums of the independently audited block and target pairs after shuffling.
@@ -71,20 +79,29 @@ EXPECTED = {
 }
 
 
+# Fix the sample order of the new endpoints as well as the per-fold counts.
+_GROUP_LABEL_SHA256 = {
+    "metastasis": "d0b2793231f159fde7b53dacd9e5201dd00f0832fe0cf99f6e67767c02800165",
+    "preterm": "52d28e09a52060c98f6e7902dc92fdc147436bf7cf2b50b0d93b82003e7ae1b8",
+    "kidney": "7701a75dc46a6dbda0bc1b79686aa79e0a2169bc873b4f71a4aa095e03aeb6ec",
+}
+
+
 def test_remaining_original_datasets_keep_their_order_and_cache_identities():
-    # All 54 existing tasks, including the corrected TDC split identities.
+    # All 54 tasks retained from 3.2.0, including GBM and the corrected TDC splits.
     # Include task order, raw cache and TCGA alignment identities.
     roster = [
         [
             (name, spec_fingerprint(get_spec(name)), sample_order_fingerprint(name))
             for name in resolve_dataset_names(None, task)
-            if name != "Clinical-GBM-OS24m"
+            if name
+            not in {"Clinical-Breast-DM5y", "Clinical-Preterm-Birth", "Clinical-Kidney-Rejection"}
         ]
         for task in ("classification", "regression")
     ]
-    assert [len(names) for names in roster] == [39, 15]
+    assert [len(names) for names in roster] == [38, 16]
     assert hashlib.sha256(json.dumps(roster).encode()).hexdigest() == (
-        "301794629b75ce12a852341d4031291d7430a42be8ab91912adb1e99015dfbc4"
+        "6fde5978e93325c70e1948a5d6fab577bb980837a937b02137509720f6fdc7d4"
     )
 
 
@@ -100,13 +117,14 @@ def test_clinical_roster_is_a_second_modality_without_new_primary_categories():
         "AML-Cytarabine",
         "Clinical-GBM-OS24m",
     }
-    assert {s.fetch_id for s in specs} == RECIPES.keys()
+    # Keep the retired reader available for an explicit historical registry.
+    assert {s.fetch_id for s in specs} == RECIPES.keys() - {"checkmate"}
     cfg = {
         "datasets_classification": [s.bio_id for s in specs if s.is_classification],
         "datasets_regression": [s.bio_id for s in specs if not s.is_classification],
     }
     rows = dataset_metadata({"grid": cfg})
-    assert len(rows) == len(specs) == 10
+    assert len(rows) == len(specs) == 12
     sources = {r["dataset_id"]: r["source_links"] for r in rows if "source_links" in r}
     assert set(sources) == {
         "Clinical-Breast-pCR",
@@ -146,6 +164,133 @@ def test_clinical_recipe_rejects_a_different_endpoint_before_download(tmp_path):
     spec = replace(get_spec("Clinical-CRC"), target="age")
     with pytest.raises(ValueError, match="expected crc"):
         get_loader(spec, cache_dir=tmp_path).fetch(spec)
+
+
+@pytest.mark.parametrize(
+    "name,source",
+    [
+        ("Clinical-Breast-DM5y", "MetaGxBreast"),
+        ("Clinical-Preterm-Birth", "Dryad"),
+        ("Clinical-Kidney-Rejection", "GEO"),
+    ],
+)
+def test_clinical_source_uses_the_original_collection(name, source):
+    cfg = {"datasets_classification": [name], "datasets_regression": []}
+    (row,) = dataset_metadata({"grid": cfg})
+    add_dataset_sources(row)
+    assert row["repositories"] == {source: get_spec(name).source_url}
+
+
+@pytest.mark.parametrize(
+    "study,horizon",
+    [("MAINZ", 1800), ("VDX", 1825), ("UNT", 1825), ("NKI", 1826), ("TRANSBIG", 1826)],
+)
+def test_metastasis_horizon_and_institution_overlap(study, horizon):
+    patients = pd.DataFrame(
+        {
+            "N": [0] * 8 + [1, 0],
+            "treatment": ["untreated"] * 9 + ["chemotherapy"],
+            "sample_name": ["a", "b", "c", "d", "e", "f", "VDXOXFU1", "VDXKIU2", "i", "j"],
+            "dmfs_days": [horizon - 1, horizon, horizon, horizon + 1, 10, np.nan, 40, 50, 60, 70],
+            "dmfs_status": ["norecurrence", "norecurrence", "recurrence", "recurrence", None]
+            + ["recurrence"] * 5,
+        }
+    )
+    expected = {1: 0, 2: 1, 3: 0}
+    if study != "TRANSBIG":
+        expected.update({6: 1, 7: 1})
+    assert _metastasis_labels(patients, study).to_dict() == expected
+
+
+def test_preterm_uses_completed_days_and_requires_aligned_samples():
+    age = pd.Series([20.0] * 3)
+    remaining = pd.Series([16.857142857, 16.999999999, 17.142857143])
+    assert _preterm_labels(age, remaining).tolist() == [1, 0, 0]
+    with pytest.raises(AssertionError):
+        _preterm_labels(age, remaining.iloc[::-1])
+    with pytest.raises(AssertionError):
+        _preterm_labels(age, remaining.mask(remaining.index == 2))
+
+
+def test_dryad_token_only_reaches_original_download(monkeypatch, tmp_path):
+    calls = []
+
+    def open_file(req, timeout):
+        calls.append(req.full_url)
+        assert req.get_header("Authorization") == "Bearer fixture"
+        redirected = HTTPRedirectHandler().redirect_request(
+            req, None, 302, "", {}, "https://storage.example/file"
+        )
+        assert not redirected.has_header("Authorization")
+        return BytesIO(b"data")
+
+    monkeypatch.setattr("tabbench_bio.io_utils.urlopen", open_file)
+    monkeypatch.setenv("DRYAD_TOKEN", "fixture")
+    spec = get_spec("Clinical-Preterm-Birth")
+    asset = dict(
+        spec.download_files["feature_table.csv"], checksum=hashlib.sha256(b"data").hexdigest()
+    )
+    spec = replace(spec, download_files={"feature_table.csv": asset})
+    loader = ClinicalLoader(cache_dir=tmp_path)
+    with pytest.raises(ValueError, match="Dryad file URL"):
+        loader.fetch(
+            replace(spec, download_files={"file.csv": dict(asset, url="https://example.org/")})
+        )
+    # Stub only the parsing step so the real download and cache checks run.
+    frame = pd.DataFrame({"assay": range(10)})
+    batches = pd.Series(np.repeat(range(5), 2))
+    monkeypatch.setitem(
+        RECIPES,
+        "preterm",
+        (lambda root: (frame, frame.assay % 2, batches), *RECIPES["preterm"][1:]),
+    )
+    loader.fetch(spec)
+    monkeypatch.setenv("DRYAD_TOKEN", "")
+    loader.fetch(spec)
+    assert calls == [asset["url"]]
+    with pytest.raises(RuntimeError, match="DRYAD_TOKEN"):
+        ClinicalLoader(cache_dir=tmp_path / "empty").fetch(spec)
+
+
+def test_kidney_polyoma_eligibility():
+    m = pd.DataFrame(
+        {
+            "ar": list("001101"),
+            "abmrh": list("001001"),
+            "tcmr": list("000101"),
+            "polyoma (no": ["0_viremia:1_pvan:2_unknown:3): " + code for code in "023100"],
+        },
+        index=["a", "b", "c", "d", "GC080710_H03", "GC080711_B05"],
+    )
+    assert _kidney_labels(m).to_dict() == {
+        "a": 0,
+        "c": 1,
+        "d": 1,
+        "GC080710_H03": 0,
+        "GC080711_B05": 1,
+    }
+    m.loc["d", "ar"] = "0"
+    with pytest.raises(AssertionError):
+        _kidney_labels(m)
+
+
+def test_kidney_recipient_selection_uses_eligible_samples_and_preserves_order():
+    samples = pd.Index([f"GSM{i}" for i in range(5344633, 5345017)])
+    selected = _one_per_patient(samples)
+    assert selected.is_unique and len(selected) == 354
+    assert selected["GSM5344681"] == "D04"
+    assert selected["GSM5344651"] == "D06"
+    assert selected["GSM5344816"] == "D27"
+    assert selected["GSM5344677"] == "GSM5344677"
+    pd.testing.assert_series_equal(selected, _one_per_patient(samples[::-1])[::-1])
+    eligible = samples.drop(["GSM5344869", "GSM5344775", "GSM5344872", "GSM5344941"])
+    task = _one_per_patient(eligible)
+    assert task.loc[["GSM5344736", "GSM5344945", "GSM5344838", "GSM5344835"]].tolist() == [
+        "D01",
+        "D16",
+        "D22",
+        "D26",
+    ]
 
 
 def test_legacy_positioning_uses_primary_modality_and_a_separate_clinical_flag(tmp_path):
@@ -469,17 +614,44 @@ def test_clinical_release(name):
     assert not raw.X.duplicated().any()
     assert raw.groups.nunique() == 5 and raw.groups.notna().all()
     assert np.isfinite(raw.y).all() and not np.isinf(raw.X.to_numpy()).any()
+    if spec.fetch_id in _GROUP_LABEL_SHA256:
+        pairs = pd.concat([raw.groups, raw.y], axis=1)
+        csv = pairs.to_csv(index=False, header=False, lineterminator="\n")
+        assert hashlib.sha256(csv.encode()).hexdigest() == _GROUP_LABEL_SHA256[spec.fetch_id]
     if spec.fetch_id == "eicu":
         assert set(raw.X.history_recorded) == set(raw.X.diagnosis_recorded) == {0, 1}
-    elif spec.fetch_id == "checkmate":
-        assert raw.groups.name == "site_proxy_block"
-        assert pd.crosstab(raw.groups, raw.y).to_numpy().tolist() == [
-            [71, 74],
-            [62, 82],
-            [68, 76],
-            [67, 77],
-            [72, 71],
-        ]
+    elif spec.fetch_id == "kidney":
+        assert pd.crosstab(raw.groups, raw.y).to_dict("index") == {
+            "710+713": {0: 41, 1: 30},
+            "711": {0: 25, 1: 14},
+            "712+715": {0: 43, 1: 28},
+            "714+716": {0: 44, 1: 25},
+            "717": {0: 17, 1: 23},
+        }
+        assert {"1-Mar", "2-Mar", "ar", "abmrh", "tcmr", "row", "column", "well"}.isdisjoint(raw.X)
+        np.testing.assert_allclose(
+            np.expm1(raw.X.to_numpy(dtype=float)).sum(axis=1), 1e6, rtol=1e-6
+        )
+    elif spec.fetch_id == "preterm":
+        assert pd.crosstab(raw.groups, raw.y).to_dict("index") == {
+            "Sylhet": {0: 24, 1: 24},
+            "Karachi": {0: 24, 1: 24},
+            "Pemba": {0: 23, 1: 23},
+            "Matlab": {0: 25, 1: 23},
+            "Lusaka": {0: 22, 1: 19},
+        }
+        assert {"GA_AT_SAMPLE", "SAMPLE_TO_BIRTH", "Site", "ORIG_ID"}.isdisjoint(raw.X)
+    elif spec.fetch_id == "metastasis":
+        assert pd.crosstab(raw.groups, raw.y).to_dict("index") == {
+            "VDX": {0: 229, 1: 105},
+            "TRANSBIG": {0: 94, 1: 23},
+            "MAINZ": {0: 154, 1: 28},
+            "NKI": {0: 108, 1: 47},
+            "UNT": {0: 86, 1: 21},
+        }
+        assert raw.X.columns.str.fullmatch(r"Entrez_[1-9][0-9]*").all()
+        assert raw.X.isna().sum().sum() == 11998
+        assert 0 < raw.X.min().min() <= raw.X.max().max() <= 1
     elif spec.fetch_id == "gains":
         assert raw.X.isna().mean().le(0.5).sum() == 183
     elif spec.fetch_id == "breast_pcr":
@@ -495,7 +667,7 @@ def test_clinical_release(name):
         assert np.isfinite(ranks).all()
         # Accumulate all 12,502 float32 ranks in double precision.
         np.testing.assert_allclose(ranks.mean(axis=1, dtype=np.float64), (p + 1) / (2 * p))
-    if spec.fetch_id in {"fibrosis", "pdac", "breast_pcr", "gbm"}:
+    if spec.fetch_id in {"fibrosis", "pdac", "breast_pcr", "metastasis", "gbm"}:
         # A screen for near-identical tissue profiles, not an identity guarantee.
         between = raw.groups.to_numpy()[:, None] != raw.groups.to_numpy()
         assert np.corrcoef(raw.X.fillna(0).to_numpy())[between].max() < 0.99

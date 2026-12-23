@@ -170,12 +170,16 @@ def download_file(
     checksum: str,
     algorithm: str = "sha256",
     timeout: int = 60,
+    bearer_token: str | None = None,
 ) -> Path:
     """Reuse a verified cache file or stream and verify a download before publishing it."""
     if destination.is_file():
         _verify_checksum(destination, checksum, algorithm)
         return destination
     request = Request(url, headers={"User-Agent": "tabbench-bio"})
+    if bearer_token:
+        # A redirect to a signed storage URL must never receive the credential.
+        request.add_unredirected_header("Authorization", f"Bearer {bearer_token}")
     with _atomic_path(destination) as temporary:
         with temporary.open("wb") as target, urlopen(request, timeout=timeout) as source:
             shutil.copyfileobj(source, target, length=1024 * 1024)

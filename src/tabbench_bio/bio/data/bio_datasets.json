@@ -1040,11 +1040,11 @@
     "target": "death_24m",
     "problem_type": "binary",
     "group_column": "site_proxy_block",
-    "enabled": true,
+    "enabled": false,
     "redistributable": false,
     "license": "CC BY-NC-ND 4.0",
     "description": "Baseline serum metabolite measurements from both treatment arms of CheckMate 025 predict death within 24 months. Five folds keep inferred trial centres intact within each geographic region.",
-    "notes": "Interpret the deposited dash as failure and 1 as censoring. Exclude 21 early censored patients. Deposited log10 peak areas use pooled QC. Subject ID prefixes are centre proxies. The release has no explicit site field. Treatments can confound prognosis.",
+    "notes": "Retired after 3.2.0. Interpret the deposited dash as failure and 1 as censoring. Exclude 21 early censored patients. Deposited log10 peak areas use pooled QC. Subject ID prefixes are centre proxies. The release has no explicit site field. Treatments can confound prognosis.",
     "download_files": {
       "ST001237.json": {
         "url": "https://www.metabolomicsworkbench.org/rest/study/analysis_id/AN002055/mwtab/json",
@@ -1305,6 +1305,116 @@
       "pathology.txt": {
         "url": "https://media.githubusercontent.com/media/cBioPortal/datahub/17b5888e6cbba90af0ecb24817615a74a810dcf0/public/gbm_cptac_2021/data_clinical_patient.txt",
         "checksum": "8153cf95a47a7539761b3165887cd656d27d742d141f74206286bc4e37c0f07d",
+        "algorithm": "sha256"
+      }
+    }
+  },
+  {
+    "bio_id": "Clinical-Breast-DM5y",
+    "display_name": "Breast cancer distant metastasis within five years",
+    "source": "clinical",
+    "fetch_id": "metastasis",
+    "source_url": "https://bioconductor.org/packages/MetaGxBreast",
+    "citation": "Zon, Gendoo and Haibe-Kains. MetaGxBreast 1.34.0, doi:10.18129/B9.bioc.MetaGxBreast. VDX, TRANSBIG, MAINZ, NKI and UNT.",
+    "data_type": "Gene Expression",
+    "clinical": true,
+    "target": "distant_metastasis_5y",
+    "problem_type": "binary",
+    "group_column": "study",
+    "enabled": true,
+    "redistributable": false,
+    "license": "MetaGxBreast package Apache License (>= 2). Original cohort terms apply.",
+    "description": "Tumour expression profiles from five historical cohorts predict distant metastasis within five years in node-negative breast cancer patients recorded as untreated.",
+    "notes": "Exclude early censoring and keep Oxford and Karolinska only in UNT. Use study-specific conversions of five years and rank common genes within each sample.",
+    "download_files": {
+      "VDX.rda": {
+        "url": "https://experimenthub.bioconductor.org/fetch/1114",
+        "checksum": "4bab408153b55780768e2ec4a8a881915393945f8612fa9eadcb0eca2ef24dcc",
+        "algorithm": "sha256"
+      },
+      "TRANSBIG.rda": {
+        "url": "https://experimenthub.bioconductor.org/fetch/1109",
+        "checksum": "2848ce6005bb62ecf6fd4d4e9595dd87ccdb0c8d17e6c55be8aee4dee1780293",
+        "algorithm": "sha256"
+      },
+      "MAINZ.rda": {
+        "url": "https://experimenthub.bioconductor.org/fetch/1095",
+        "checksum": "8323372945f63b958dbb284042c7a42b39ebed3cbe751c0eab5fc2fb1eeeb879",
+        "algorithm": "sha256"
+      },
+      "NKI.rda": {
+        "url": "https://experimenthub.bioconductor.org/fetch/1104",
+        "checksum": "0a52af969b4131b21199dbcce91532f1f453251258a10d34b5c47872f63e854b",
+        "algorithm": "sha256"
+      },
+      "UNT.rda": {
+        "url": "https://experimenthub.bioconductor.org/fetch/1112",
+        "checksum": "6f6283025ce8bfc5ee4d7a2ce33f24f2d8c8e534fbdb91b8b4e6c48ae399cb3d",
+        "algorithm": "sha256"
+      }
+    }
+  },
+  {
+    "bio_id": "Clinical-Preterm-Birth",
+    "display_name": "Preterm birth",
+    "source": "clinical",
+    "fetch_id": "preterm",
+    "source_url": "https://doi.org/10.5061/dryad.gqnk98srt",
+    "citation": "Espinosa et al., Science Advances (2023), doi:10.1126/sciadv.ade7692. Dryad doi:10.5061/dryad.gqnk98srt, version 321669.",
+    "data_type": "Misc",
+    "clinical": true,
+    "target": "preterm",
+    "problem_type": "binary",
+    "group_column": "site",
+    "enabled": true,
+    "redistributable": false,
+    "license": "CC0 1.0",
+    "description": "Maternal plasma proteins measured during pregnancy predict delivery before 37 completed weeks. Each fold holds out one of five AMANHI or GAPPS recruitment sites.",
+    "notes": "Matched case-control sample with near-balanced outcomes. Gestational age and time to birth define the label only. The deposited proteome was preprocessed upstream. Dryad requires a token for downloads.",
+    "download_files": {
+      "clinical_targets.csv": {
+        "url": "https://datadryad.org/api/v2/files/2304769/download",
+        "checksum": "260f8faf5faa58a92c5138d5adbe96f15d9d3a6d1408333569e50f0d4f4a90b0",
+        "algorithm": "sha256"
+      },
+      "feature_table.csv": {
+        "url": "https://datadryad.org/api/v2/files/2304762/download",
+        "checksum": "e90665185bffff78f674881bab557274799a7eca363f29f9420b7adbc833d054",
+        "algorithm": "sha256"
+      },
+      "multiomics_feature_key.csv": {
+        "url": "https://datadryad.org/api/v2/files/2304764/download",
+        "checksum": "4c6f3feb008a9b32ccec72a8dc31e4d976393af7c546cb7fef75c6f794077606",
+        "algorithm": "sha256"
+      }
+    }
+  },
+  {
+    "bio_id": "Clinical-Kidney-Rejection",
+    "display_name": "Kidney transplant rejection",
+    "source": "clinical",
+    "fetch_id": "kidney",
+    "source_url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE175718",
+    "citation": "Van Loon et al., Kidney International 102 (2022), 183-195. GEO GSE175718, BioProject PRJNA733336.",
+    "data_type": "Gene Expression",
+    "clinical": true,
+    "target": "acute_rejection",
+    "problem_type": "binary",
+    "group_column": "plate_block",
+    "enabled": true,
+    "redistributable": false,
+    "license": "Public GEO deposit. No separate data licence stated.",
+    "description": "Whole-blood RNA measured at kidney transplant biopsy predicts rejection histology, including borderline changes. Folds hold out whole plates after selecting one eligible biopsy per inferred recipient.",
+    "notes": "Include ABMR histology or T cell-mediated rejection and restrict controls to polyoma-negative biopsies. Genotype concordance suggests repeat recipients. The five plate blocks measure technical transfer.",
+    "download_files": {
+      "GSE175718_counts.csv.gz": {
+        "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE175nnn/GSE175718/suppl/GSE175718_counts.csv.gz",
+        "checksum": "68936911cd82a03fa15e9e935dfb3074238398e475bffd1705a7d145dd392924",
+        "algorithm": "sha256"
+      },
+      "GSE175718_series_matrix.txt.gz": {
+        "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE175nnn/GSE175718/matrix/GSE175718_series_matrix.txt.gz",
+        "checksum": "e2b3384736a1df56383793da290dbed54ff40d4493fdd5928f8725337930cba4",
         "algorithm": "sha256"
       }
     }

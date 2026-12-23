@@ -47,7 +47,9 @@ def test_clinical_filter_is_an_overlapping_slice_across_tasks():
     other = deepcopy(config)
     _apply_run_filters(config, _args(include_data_type=["Clinical"]))
     _apply_run_filters(other, _args(exclude_data_type=["Clinical"]))
-    assert len(config["datasets_classification"]) == 7
+    assert len(config["datasets_classification"]) == 9
+    assert "Clinical-Preterm-Birth" in config["datasets_classification"]
+    assert "Clinical-RCC-OS24m" not in config["datasets_classification"]
     assert set(config["datasets_regression"]) == {
         "Clinical-ICC-OS18m",
         "AML-Cytarabine",
@@ -64,6 +66,8 @@ def test_clinical_filter_is_an_overlapping_slice_across_tasks():
         "Clinical-PDAC-OS1y",
         "Clinical-NAFLD-Fibrosis",
         "Clinical-Breast-pCR",
+        "Clinical-Breast-DM5y",
+        "Clinical-Kidney-Rejection",
     }
     assert config["datasets_regression"] == ["AML-Cytarabine", "Clinical-GBM-OS24m"]
 

@@ -5,8 +5,8 @@
 TabBench-Bio benchmarks machine learning on biological tables, from high-dimensional
 gene-expression and methylation data to hospital records. It downloads datasets, fixes the
 train/test splits, fits models and ranks their predictions using fold-level Elo.
-The [full configuration](docs/datasets.md) covers 39 classification and 16 regression
-tasks. The [clinical extension](docs/clinical.md) contributes seven classification tasks
+The [full configuration](docs/datasets.md) covers 41 classification and 16 regression
+tasks. The [clinical extension](docs/clinical.md) contributes nine classification tasks
 and three regression tasks, each with five prespecified groups. The AML task predicts
 ex vivo cytarabine sensitivity and the glioblastoma task predicts overall survival
 capped at 24 months. Both appear under Gene expression and Clinical.
@@ -30,7 +30,8 @@ uv pip install tabbench-bio
 
 For development, use `uv pip install -e .` from a source checkout.
 Dataset-loading dependencies are included by default.
-Missing datasets download automatically. Custom estimators need no AutoGluon or CUDA.
+Missing datasets download automatically. For preterm birth, [configure Dryad access](docs/clinical.md#dryad-access)
+or supply the three verified files. Custom estimators need no AutoGluon or CUDA.
 
 ## Benchmark your model
 

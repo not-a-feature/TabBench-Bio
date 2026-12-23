@@ -411,6 +411,9 @@ def add_dataset_sources(dataset: dict) -> None:
         label = {
             "gains": "PRIDE",
             "checkmate": "Metabolomics Workbench",
+            "metastasis": "MetaGxBreast",
+            "preterm": "Dryad",
+            "kidney": "GEO",
             "eicu": "PhysioNet",
         }[fetch_id]
         dataset["repositories"] = {label: url}

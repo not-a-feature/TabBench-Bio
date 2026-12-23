@@ -17,8 +17,11 @@ from .breast import breast_pcr
 from .ehr import eicu
 from .gbm import gbm_survival
 from .icc import icc
+from .kidney import kidney_rejection
+from .metastasis import breast_metastasis
 from .molecular import checkmate, crc, gains
 from .pdac import pdac
+from .preterm import dryad_token, preterm_birth
 from .tissue import fibrosis
 
 # Each cohort has one endpoint and one prespecified five-way partition.
@@ -33,6 +36,9 @@ RECIPES = {
     "icc": (icc, "survival_18m", "regression", "batch_block"),
     "aml": (aml, "log10_ic50_bounded", "regression", "sequencing_batch"),
     "gbm": (gbm_survival, "survival_24m", "regression", "cohort"),
+    "metastasis": (breast_metastasis, "distant_metastasis_5y", "binary", "study"),
+    "preterm": (preterm_birth, "preterm", "binary", "site"),
+    "kidney": (kidney_rejection, "acute_rejection", "binary", "plate_block"),
 }
 
 
@@ -80,5 +86,11 @@ class ClinicalLoader:
         assert spec.download_files
         root = self.cache_dir / spec.fetch_id
         for name, asset in spec.download_files.items():
-            download_file(destination=root / name, timeout=600, **asset)
+            path = root / name
+            token = None
+            if spec.fetch_id == "preterm" and not path.is_file():
+                if not asset["url"].startswith("https://datadryad.org/api/v2/files/"):
+                    raise ValueError("Dryad credentials require a Dryad file URL")
+                token = dryad_token()
+            download_file(destination=path, timeout=600, bearer_token=token, **asset)
         return _assemble(spec, *build(root))

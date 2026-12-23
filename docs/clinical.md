@@ -1,15 +1,18 @@
 # Clinical extension
 
-Seven classification tasks and three regression tasks contribute 6,986 rows to the registry. A row is an
+Nine classification tasks and three regression tasks contribute 7,701 rows to the registry. A row is an
 eligible observation in one task. The total makes no claim about unique people
 across studies. Each task has one original modality and a second label,
 **Clinical**. Use `--include-data-type Clinical` with `tabbench-bio run` to select
-all ten or `--exclude-data-type Clinical` to omit them. Explicit dataset lists
+all twelve or `--exclude-data-type Clinical` to omit them. Explicit dataset lists
 still constrain the selection.
 
 Excluding Clinical leaves 45 tasks. [AML-Cytarabine](#ex-vivo-cytarabine-sensitivity)
 retains its Gene Expression modality and measures drug sensitivity ex vivo. See the
-[complete roster](datasets.md) for all 55 tasks and their split units.
+[complete roster](datasets.md) for all 57 tasks and their split units.
+CheckMate 025 renal cancer survival (`Clinical-RCC-OS24m`) is retired.
+The registry retains its disabled entry for interpreting older results.
+Use the 3.2.0 checkout and its frozen splits to replay that release.
 We retired `MGYS00005380` because
 all 250 distinct samples from its 63 participants also occur in `MGYS00001056`.
 The retained task covers three body sites. To replay the original 46 datasets,
@@ -23,7 +26,7 @@ The site groups some types under a broader display name. For example, the CLI fi
 The dashboard also includes fingerprint datasets in that category.
 
 The clinical sampling retries and training-constant filter apply only to the
-cohort loaders. Including all 55 tasks changes the pool for aggregate rankings
+cohort loaders. Including all 57 tasks changes the pool for aggregate rankings
 even when every original fold score is identical. Compare the same roster for
 overall or per-modality Elo. Match hardware, thread counts and software
 versions as well. A tied nearest-neighbour distance, for example, can change
@@ -35,7 +38,7 @@ each task once. The chart has a separate Clinical bar. A clinical dataset
 contributes to that bar and its regular modality. The bars and modality
 rankings overlap, so their counts cannot be added.
 The existing **Other** category covers hospital records, mass spectrometry
-and metabolomics.
+and plasma proteomics, including the Olink panel used for preterm birth.
 
 ## What each split tests
 
@@ -50,14 +53,16 @@ row once. A fixed training budget can exclude folds with too few training rows.
 | `Clinical-eICU` | Other | 1,631 × 587 | In-hospital death, predicted six hours after ICU admission (137) | Block of hospitals |
 | `Clinical-NAFLD-Fibrosis` | Gene expression | 550 × 15,828 | Liver fibrosis stage on histology (F0 to F4) in patients with fatty liver disease | Study |
 | `Clinical-Breast-pCR` | Gene expression | 971 × 12,502 | Pathological complete response at surgery after neoadjuvant therapy for breast cancer, using pretreatment tumour RNA (222) | GEO series |
-| `Clinical-RCC-OS24m` | Other | 720 × 202 | Death within 24 months in patients with kidney cancer, using baseline serum metabolites (380) | Block of inferred trial centres |
+| `Clinical-Breast-DM5y` | Gene expression | 895 × 10,504 | Distant metastasis within five years in untreated node-negative breast cancer, using tumour expression (224) | Study collection |
+| `Clinical-Preterm-Birth` | Other | 231 × 1,161 | Delivery before 37 completed weeks, using maternal plasma proteins (113) | Recruitment site |
+| `Clinical-Kidney-Rejection` | Gene expression | 290 × 58,824 | Acute rejection on a kidney transplant biopsy, using blood RNA collected at the same visit (120) | Plate or pair of plates |
 | `Clinical-GAinS-SRS1` | Other | 477 × 2,760 | SRS1 versus other sepsis endotypes, using day-one plasma proteins (271) | Block of assay plates |
 | `Clinical-ICC-OS18m` | Other | 270 × 7,211 | Overall survival in months, capped at 18, from resected intrahepatic cholangiocarcinoma tumour proteomes | FU-ICC plex block or centre |
 | `AML-Cytarabine` | Gene expression | 380 × 19,721 | Ex vivo cytarabine sensitivity of patient specimens, measured as bounded log10 IC50 in µM | Beat AML sequencing wave or FIMM library protocol |
 | `Clinical-GBM-OS24m` | Gene expression | 502 × 18,767 | Overall survival in months, capped at 24, from primary glioblastoma tumour RNA | TCGA tissue source group, CPTAC or CGGA sequencing cohort |
 
-The first five tasks measure transfer between studies or hospitals. CheckMate
-holds out inferred centres within one trial. GAinS tests technical variation
+The first seven tasks measure transfer between studies, sites or hospitals.
+Kidney rejection tests transfer across plate blocks. GAinS tests technical variation
 across assay plates. ICC mixes two centre holdouts with three technical
 holdouts within one centre. These designs do not establish clinical utility or
 prospective performance in an independent health system.
@@ -83,6 +88,8 @@ Patients must survive until tissue sampling to enter these cohorts. The task
 therefore measures a retrospective association in patients with tumour RNA
 available. It cannot establish performance at diagnosis or estimate mortality
 over the year following specimen collection.
+For PDAC, require known vital status and positive follow-up. Count deaths
+through day 365 as events. Exclude censoring at or before day 365.
 
 Both ICGC cohorts exclude identified acinar and ampullary disease, known
 collection outside days 0–90 from diagnosis, and documented prior treatment
@@ -188,37 +195,70 @@ counts rows after exclusions and consolidation of repeat profiles.
   rank correlation between profiles is 0.9443. Only gene expression enters
   the model. The task cannot establish which treatment a patient should receive.
 
-**CheckMate 025.** [ST001237, AN002055](https://www.metabolomicsworkbench.org/data/DRCCMetadata.php?StudyID=ST001237)
-contains 741 baseline sera across both treatment arms. The dictionary describes
-0 as failure and 1 as censoring. The file contains 505 dashes and 236 ones.
-We interpret the dash as the failure level. Exclude 21 early censored patients. Use
-the deposited log10 peak areas without the Kyn/Trp ratio or the two additional
-absolute measurements. Pooled quality control, treatment and medication
-effects limit interpretation. The task estimates prognosis across the two
-arms and cannot establish individual treatment benefit.
-The [source record](https://www.metabolomicsworkbench.org/rest/study/study_id/ST001237/summary)
-lists [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+**Breast cancer distant metastasis.** Use the five
+[MetaGxBreast](https://bioconductor.org/packages/MetaGxBreast) 1.34.0
+ExpressionSets from ExperimentHub. Include node-negative patients recorded as
+untreated with a known distant metastasis status and follow-up time. This
+historical treatment field does not establish that everyone had surgery alone.
+Keep Oxford and Karolinska in UNT only. Dropping both institutions from
+TRANSBIG removes all 41 known shared records before splitting.
 
-The [trial report](https://portal.dimdi.de/data/ctr/O-2672461-3-0-03ABF6-20220711131153.pdf#page=3)
-describes 146 sites and three geographic strata. The metabolomics release
-has no explicit site field. Use the middle number of each `CA209025-<code>-<subject>`
-identifier as a centre proxy. Each of the 137 eligible codes occurs in just
-one region. This is consistent with centre coding but cannot confirm the
-identity of individual hospitals.
+| Collection | ExperimentHub | Five years in the deposited time scale | Rows | Events |
+| --- | --- | ---: | ---: | ---: |
+| VDX | EH1114 | 1,825 days | 334 | 105 |
+| TRANSBIG | EH1109 | 1,826 days | 117 | 23 |
+| MAINZ | EH1095 | 1,800 days | 182 | 28 |
+| NKI | EH1104 | 1,826 days | 155 | 47 |
+| UNT | EH1112 | 1,825 days | 107 | 21 |
 
-Within each region, sort codes by decreasing patient count, breaking ties by
-numeric code. Assign each whole group to the block with the fewest patients
-from that region, breaking ties by block number.
-Only the code, region and eligible patient counts determine the split.
-Identifiers, region and treatment are excluded from predictors. The previous
-acquisition-order split divided 106 codes across folds. The new split divides
-none. Each fold contains 143 to 145 patients, 25 to 29 codes, 71 to 82 deaths,
-both treatment arms and all three regions. Regions overlap by design.
+The conversions differ because some studies recorded follow-up in months
+or years. For example, [MAINZ](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE11121)
+uses 30 days per month in the curated data. An event on the horizon is
+positive. Event-free observation through the horizon and later events are
+negative. Exclude 54 patients censored earlier. The loader takes the median
+across probes per Entrez ID within each sample, intersects the five annotation
+panels and ranks observed expression values within each tumour. Missing
+values remain missing. Each fold holds out a collection, so platform and
+clinical differences can coincide.
 
-Both survival tasks require positive follow-up and known status. A death at the
-cutoff counts as an event. A later death or recorded follow-up beyond the horizon
-counts as a negative. Censoring at or before the horizon is excluded, which can
-introduce selection bias.
+**Preterm birth.** [Espinosa et al.](https://doi.org/10.1126/sciadv.ade7692)
+provide a [matched case-control panel](https://doi.org/10.5061/dryad.gqnk98srt).
+Join by `ORIG_ID`. Add gestational age at sampling to the interval to delivery,
+recover whole days and count deliveries before day 259 as preterm. Neither
+time variable enters the predictors. Average the 1,196 Olink measurements
+by protein name within each sample. The source authors describe upstream
+imputation. Hold out Sylhet (48), Karachi (48), Pemba (46), Matlab (48)
+or Lusaka (41). The 113 cases among 231 women reflect the sampling design.
+The pilot showed weak transfer between sites. These scores cannot estimate
+screening performance in the general population.
+
+**Kidney transplant rejection.** [GSE175718](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE175718)
+links blood RNA to biopsy histology. A positive biopsy shows antibody-mediated
+rejection histology or T cell-mediated rejection, including borderline changes.
+Restrict controls to polyoma-negative biopsies. Cases have no such restriction,
+so polyoma status can contribute to apparent prediction. Among the 311 eligible
+samples, keep one per inferred recipient (290 samples, 120 cases). This includes
+GC080710_H03 and GC080711_B05, two controls whose deposited gene counts exceed
+the archived single-end read totals in SRR14675578 and SRR14675592. The
+discrepancy remains unresolved. Match columns by sample title, discard all four
+rows named `1-Mar` or `2-Mar` and use log1p counts per million.
+
+[Van Loon et al.](https://europepmc.org/articles/PMC9231008) report 384 samples
+from 365 recipients. An audit of autosomal genotype concordance inferred 354
+recipients across the deposit. We use its 27 repeat groups (57 samples,
+including medium-confidence matches) to prevent leakage. The grouping is
+inferred and the difference from the published count remains unexplained.
+Within each eligible group, prefer a sample without concurrent Y-gene and
+XIST expression when available, then the most detected genes, then the most
+counts. The loader records the preferred accessions and retains the sole
+eligible sample when the preferred one is outside the task.
+
+Hold out the eight GC0807 plates in five blocks. Plates 10 and 13 contribute
+71 samples (30 cases), plate 11 contributes 39 (14), plates 12 and 15
+contribute 71 (28), plates 14 and 16 contribute 69 (25), and plate 17
+contributes 40 (23). These technical holdouts do not test transfer to new
+transplant centres. Recipient identifiers, plate labels and clinical metadata
+never enter the RNA features.
 
 **GAinS.** Use day-one plasma from [Mi and colleagues, PXD039875](https://www.ebi.ac.uk/pride/archive/projects/PXD039875).
 Remove 22 contamination-associated proteins before log2 transformation and
@@ -343,6 +383,19 @@ Case mix, library preparation and gene annotation differ across cohorts.
 All three regressions support 200 training observations in every outer fold.
 The smallest training sets have 201 ICC, 240 AML and 367 GBM rows.
 
+## Dryad access
+
+The preterm loader needs a [Dryad API token](https://datadryad.org/) for
+the initial download. Supply it through the `DRYAD_TOKEN` environment variable.
+On Windows the loader also reads the `api-token` entry for `TabBench-Bio/Dryad`
+from Windows Credential Manager. A verified cache needs no credentials.
+
+Alternatively, place `clinical_targets.csv`, `feature_table.csv` and
+`multiomics_feature_key.csv` from Dryad version 321669 in
+`clinical_raw/preterm/` under the bio cache root. The loader verifies all
+three SHA-256 checksums. On a cluster, prepare the cache once before launching
+workers to avoid repeated authenticated requests.
+
 ## Reproducing the checks
 
 Install the checkout and pytest with Python 3.13. The ordinary test suite uses
@@ -360,14 +413,13 @@ TABBENCH_CLINICAL_CACHE="$PWD/.cache/bio" python -m pytest -q tests/bio/test_cli
 URLs, citations, terms and SHA-256 digests. The PDAC and GBM loaders also pin
 GDC manifests and verify individual file checksums. PDAC also pins the ICGC
 manifests. Both loaders retain verified manifests in the private source
-cache for offline reassembly. Fresh
-builds still depend on the live APIs, including cBioPortal and Metabolomics
-Workbench. A changed release or response format can prevent a cold build.
-Keep the verified raw cache for reproducibility. All ten recipes disable
+cache for offline reassembly. Fresh builds depend on live services such as
+cBioPortal, Dryad and ExperimentHub. A changed source can prevent a cold build.
+Keep the verified raw cache for reproducibility. All twelve recipes disable
 redistribution of source data.
 
-Rebuild any cached breast task that used I-SPY or CheckMate task that used
-acquisition blocks. Use `load_bio_dataset(name, cache_dir=root, force_refetch=True)`
+Rebuild any cached breast pCR task that used I-SPY.
+Use `load_bio_dataset(name, cache_dir=root, force_refetch=True)`
 from `tabbench_bio.bio.adapter` with the affected registry ID and bio cache
 directory. Start a fresh experiment for those tasks. Old frozen partitions
 and scores are incompatible. The breast gene intersection changed in every fold.
@@ -381,7 +433,7 @@ including the adjusted validation fraction for small multiclass samples.
 When each class has at least two allocated examples, use the first stratified
 training draw that lets one group and its complement each contain all classes.
 Preserve the standard class quotas and fail after 100 unsuccessful draws.
-Seven 20-row draws required a retry, three in eICU and four in fibrosis.
+In the 3.2.0 audit, seven 20-row draws required a retry, three in eICU and four in fibrosis.
 Every model sees the same training rows. Retries leave outer test rows and
 label counts fixed.
 
@@ -389,7 +441,7 @@ The benchmark drops columns with more than 50% missing values in the sampled
 training data. These tasks also remove training-constant columns before random
 feature capping. Missing values then follow each model's configured policy.
 
-The local integration check used Python 3.13, pandas 2.3.3 and NumPy 2.4.6.
+The 3.2.0 integration check used Python 3.13, pandas 2.3.3 and NumPy 2.4.6.
 At the 2,000-feature cap and 20 training rows, the seven classification tasks
 contributed 105 classification scores across DUMMY, LR and LR-TUNED.
 The three models agreed on the held-out target digest for every fold.
@@ -452,7 +504,9 @@ fold index as the seed and argmax classification. Higher macro-F1 is better.
 | eICU | Macro-F1 | 0.4780 | 0.4780 |
 | Fibrosis | Macro-F1 | 0.0758 | 0.2147 |
 | Breast pCR | Macro-F1 | 0.4336 | 0.4454 |
-| CheckMate | Macro-F1 | 0.3453 | 0.6565 |
+| Breast distant metastasis | Macro-F1 | 0.4334 | 0.4652 |
+| Preterm birth | Macro-F1 | 0.3383 | 0.4408 |
+| Kidney transplant rejection | Macro-F1 | 0.3594 | 0.5396 |
 | GAinS | Macro-F1 | 0.3605 | 0.6614 |
 
 Three results warrant particular care before interpreting a ranking.
@@ -467,7 +521,7 @@ Three results warrant particular care before interpreting a ranking.
   tumour subtypes and measurement protocols change together.
 - **GAinS** gave a full-training RF AUROC of 0.721 using just binary missingness
   indicators and 0.823 using the measured inputs. For the same diagnostic on
-  eICU and CheckMate, missingness alone gave 0.545 and 0.504 respectively.
+  eICU, missingness alone gave 0.545.
   Run this check after training-only column filtering, replacing features by
   their missing-value masks while retaining the original target.
 

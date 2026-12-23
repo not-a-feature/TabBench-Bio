@@ -1,6 +1,6 @@
-# How the 55 benchmark tasks are loaded and split
+# How the 57 benchmark tasks are loaded and split
 
-There are 28 binary, 11 multiclass and 16 regression tasks. **40 use explicit
+There are 30 binary, 11 multiclass and 16 regression tasks. **42 use explicit
 groups and 15 split by row.** A group can be a person, a single sample, a
 study, a technical block or a set of related molecules. The word “grouped”
 alone says little about what a score will generalise to.
@@ -28,8 +28,9 @@ files and TBB's split code.
    sensitivity analysis giving GEMLeR one vote. The two Tox21 assays also
    draw from a common collection.
 3. **Five folds rarely mean five centres.** Several clinical tasks conflate
-   study, protocol and patient mix. CheckMate uses inferred centres. GAinS
-   uses assay plates. Three ICC groups share a centre. AML spans only two
+   study, protocol and patient mix. Kidney rejection holds out plates
+   after selecting one sample per inferred recipient. GAinS uses assay plates.
+   Three ICC groups share a centre. AML spans only two
    studies. For breast pCR, CRC, ICC and AML report per-fold scores alongside
    the average. Test set sizes and sources of shift vary substantially.
 4. **Large row counts can mask small populations.** The MGnify maps link
@@ -52,13 +53,14 @@ files and TBB's split code.
   GroupKFold for groups. The shuffle seed is 0. Fold indices 0–4 select
   complementary partitions. The [frozen manifest](../src/tabbench_bio/split_manifest.py)
   takes precedence on replay. The 52-task manifest contains the old TDC
-  partitions and lacks ICC, AML and GBM. Start a fresh experiment to freeze
-  the 55-task roster. For replay, select the tasks in the original manifest.
+  partitions and omits ICC, AML, GBM, breast cancer metastasis, preterm birth
+  and kidney transplant rejection. Start a fresh experiment to freeze the
+  57-task roster. For replay, select the tasks in the original manifest.
 - Only training rows are subsampled. Classification preserves class quotas
   and regression takes a seeded random sample. A fixed budget above the
   available training size is skipped. TBB estimates prevalence and
   removes columns with over 50% missing values on the sampled training rows.
-  The ten cohort recipes also drop training constants. The feature cap
+  The twelve clinical tasks also drop training constants. The feature cap
   samples columns by fold seed. Each model handles remaining missingness.
   [Inner validation](../src/tabbench_bio/tuning.py) respects explicit groups.
 - Tables give the **evaluated** row count and test sizes in fold order.
@@ -73,7 +75,7 @@ identifiers. Each fold holds out one group. For small classification samples,
 TBB can repeat a training draw to allow grouped validation with every class
 on both sides. The three regressions use the ordinary random training draw.
 [Clinical methods](clinical.md) gives exclusions, assay details and sources.
-All ten tasks carry the Clinical tag.
+All twelve tasks carry the Clinical tag.
 
 | Dataset | Task | Rows | Test rows in folds 0–4 | Input and target | What stays together and what to watch |
 | --- | --- | ---: | --- | --- | --- |
@@ -82,7 +84,9 @@ All ten tasks carry the Clinical tag.
 | `Clinical-eICU` | B | 1,631 | 326 / 326 / 326 / 327 / 326 | eICU demo records through hour six, including labs, vital signs, history and admission codes. In-hospital death. | One stay per person. Balance 186 whole hospitals across five blocks by size. Same-year admissions use an ID tie-break. Documentation varies by hospital. |
 | `Clinical-NAFLD-Fibrosis` | M | 550 | 206 / 112 / 71 / 94 / 67 | Five GEO liver RNA studies, shared genes and log counts per million. Histological stage F0–F4. | One study out. Exclude seven possible controls at VCU. Stage is ordinal but the benchmark scores it as a nominal class. |
 | `Clinical-Breast-pCR` | B | 971 | 409 / 245 / 114 / 115 / 88 | Pretreatment microarrays from five GEO series. Collapse repeated profiles, median probes per gene, then rank within sample. Pathological complete response at surgery. | One series out. Remove I-SPY from the pooled series. The HER2-positive CHER-LOB trial changes both treatment and case mix. |
-| `Clinical-RCC-OS24m` | B | 720 | 144 / 144 / 144 / 145 / 143 | CheckMate 025 baseline serum metabolites from ST001237. Death by 24 months. | Keep each subject-ID centre prefix together and balance by size within region. Centres are proxies within one trial. A dash codes death. |
+| `Clinical-Breast-DM5y` | B | 895 | 182 / 334 / 117 / 107 / 155 | Tumour expression ranks from MetaGxBreast. Distant metastasis within five years. | MAINZ, VDX, TRANSBIG, UNT and NKI. Keep Oxford and Karolinska only in UNT. Exclude early censoring. |
+| `Clinical-Preterm-Birth` | B | 231 | 41 / 48 / 48 / 46 / 48 | Maternal plasma proteins from AMANHI and GAPPS. Delivery before 37 weeks. | Lusaka, Matlab, Karachi, Pemba and Sylhet. Matched sampling and weak transfer limit interpretation. |
+| `Clinical-Kidney-Rejection` | B | 290 | 69 / 71 / 71 / 39 / 40 | Blood RNA from GSE175718. Rejection on the concurrent transplant biopsy. | Five plate blocks with one eligible sample per inferred recipient. |
 | `Clinical-GAinS-SRS1` | B | 477 | 111 / 89 / 106 / 94 / 77 | Day-one plasma proteins from PRIDE. Remove 22 contaminants, treat zeros as missing, log2 and median-centre each sample. SRS1 vs other endotypes. | 28 plates divided into five contiguous blocks in one study. Missingness alone predicts some of the label. Only 181–187 proteins survive full-fold filtering. |
 | `Clinical-ICC-OS18m` | R | 270 | 69 / 57 / 55 / 49 / 40 | Shared tumour proteins from FU-ICC, MSKCC and UKF. Overall survival capped at 18 months. | MSKCC, FU 1–7, FU 15–22, FU 8–14, UKF in fold order. Exclude 48 early censors. 195 targets equal the cap. |
 | `AML-Cytarabine` | R | 380 | 140 / 87 / 73 / 60 / 20 | Beat AML and FIMM RNA ranks within each sample. Refit bounded log10 cytarabine IC50 in µM from ex vivo measurements. | Beat waves 1+2, ScriptSeq, wave 4, wave 3, Nextera. One specimen per patient. The 20-person Nextera fold also shifts culture medium. |
@@ -244,7 +248,7 @@ For the other existing tasks, the descriptions follow the loader code,
 registry and recorded test rows. A complete source rebuild or donor-level
 identity audit across all studies remains outside this check.
 
-## Four disabled entries
+## Five disabled entries
 
 These remain in the registry to interpret older results. Default runs exclude
 them.
@@ -255,3 +259,4 @@ them.
 | `TCGA-TCGA-HNSC_Gene-Expression-Quantification` | Head and neck tumour vs normal RNA, grouped by patient | The active task predicts grade among primary tumours. |
 | `MGYS00005285` | Host sex from gut profiles, grouped by sample and identical profile in the current loader | The active task uses curated diabetes labels and one assembly per sample. |
 | `MGYS00005380` | Body site, grouped by HMP participant | All 250 unique samples and 63 participants occur in `MGYS00001056`. |
+| `Clinical-RCC-OS24m` | CheckMate 025 renal cancer mortality at 24 months, grouped by inferred trial centre | No direct replacement. |

@@ -44,6 +44,7 @@ dependencies = [
     "filelock>=3.32.3,<5.0",
     "GEOparse>=2.0",
     "rdata>=1.1,<2",  # curatedMetagenomicData species matrices
+    "keyring>=25,<26; sys_platform == 'win32'",  # Dryad token in Windows Credential Manager
     "six>=1.16",
     "biopython>=1.81",
     "requests>=2.31",
