@@ -411,6 +411,21 @@
     "description": "TabSil 1.5 is a 221.5M-parameter tabular foundation model pretrained only on synthetic tables, using one shared checkpoint for both classification and regression via in-context learning. Its released eight-member ensemble uses balanced 768-column subsampling per member on wide tables and a retrieval decoder supporting up to 160 classes."
   },
   {
+    "key": "THINKCAT-SMALL",
+    "display": "Thinkcat-Small",
+    "category": "Tabular Foundation",
+    "max_features": null,
+    "supported_tasks": [
+      "classification",
+      "regression"
+    ],
+    "max_classes": null,
+    "hidden": false,
+    "training_data_overlap": false,
+    "source_url": "https://github.com/Thinkcat-Labs/Thinkcat",
+    "description": "Thinkcat-Small is a synthetic-pretrained in-context tabular foundation model with separate classification (27.8M) and regression (28.8M) checkpoints, evaluated at its default inference configuration."
+  },
+  {
     "key": "ILTM",
     "display": "iLTM",
     "category": "Tabular Foundation",

@@ -113,6 +113,11 @@ EXECUTION_REGISTRY = {
         environment="tabsil",
         estimator="tabbench_bio.models.tabsil:create_tabsil_1_5",
     ),
+    "THINKCAT-SMALL": ExecutionSpec(
+        device="gpu",
+        environment="thinkcat",
+        estimator="tabbench_bio.models.thinkcat:create_thinkcat_small",
+    ),
     "ILTM": ExecutionSpec(
         device="gpu",
         environment="iltm",

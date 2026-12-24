@@ -22,6 +22,7 @@ live in `environments/<profile>.txt`, and its installed Python environment lives
 | `lightpfn2` | LightPFN 2.0.2, with its pinned classification and regression checkpoints (`max_features=None`) |
 | `lattice` | Lattice v1.0.1 (`hachure-lattice`), with pinned source and checkpoint revisions |
 | `tabsil` | TabSil 1.5 (`tabsil==0.2.3`), with its pinned shared `aiden-jeon/tabsil-1-5` checkpoint |
+| `thinkcat` | Thinkcat-Small (`thinkcat==1.0.2`), with pinned `Thinkcat-Labs/Thinkcat` classification and regression checkpoints (`v1.0.0`) |
 | `iltm` | iLTM (`iltm==0.1.8`), with its released default `xgbrconcat` checkpoint |
 | `kumo` | Kumo Tabular Medium and Large, with `structured-data-models==0.3.0` and pinned checkpoint revision |
 | `seldon` | Seldon and Seldon-Mini, with `neuralk-oss==0.4.0` and pinned checkpoint revisions |

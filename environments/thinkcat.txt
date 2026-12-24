@@ -1,0 +1,2 @@
+-e .[bio]
+thinkcat==1.0.2
